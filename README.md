@@ -85,11 +85,11 @@ The codebase is organized into a modular simulation and sensor core (`planesynth
    python main.py --trajectory-prediction path/to/prediction.csv
 
    # Lock playback to a specific session in .data/sessions/
-   python main.py --trajectory-prediction path/to/prediction.csv synth_session
+   python main.py --trajectory-prediction path/to/prediction.csv <session_name>
    ```
 6. **Generate Synthetic IMU & GPS Sensors**:
    ```bash
-   python main.py --mode sensors --session synth_session --seed 42
+   python main.py --mode sensors --session <session_name> --seed 42
    ```
    Saves `sensors.csv` and `sensor_meta.json` inside the session directory (or `.output/sensors.csv` for standalone CSV inputs; override with `--output`).
 7. **Other Visualization Modes**:
@@ -116,8 +116,3 @@ The codebase is organized into a modular simulation and sensor core (`planesynth
 ```bash
 python -m pytest
 ```
-
-## Next Steps
-
-1. Develop the state estimator / Kalman filter against the synthetic IMU and GPS streams (`sensors.csv`).
-2. Export filter estimates in the CSV or JSON prediction format and inspect 3D trajectory accuracy and covariance ellipsoids via `--trajectory-prediction`.

@@ -85,11 +85,11 @@ O código é organizado em um núcleo modular de simulação e sensores (`planes
    python main.py --trajectory-prediction caminho/para/prediction.csv
 
    # Trava a reprodução em uma sessão específica de .data/sessions/
-   python main.py --trajectory-prediction caminho/para/prediction.csv synth_session
+   python main.py --trajectory-prediction caminho/para/prediction.csv <nome_da_sessao>
    ```
 6. **Gere Dados Sintéticos de IMU e GPS**:
    ```bash
-   python main.py --mode sensors --session synth_session --seed 42
+   python main.py --mode sensors --session <nome_da_sessao> --seed 42
    ```
    Salva `sensors.csv` e `sensor_meta.json` dentro da pasta da sessão (ou em `.output/sensors.csv` para CSVs avulsos; use `--output` para customizar).
 7. **Outros Modos de Visualização**:
@@ -116,8 +116,3 @@ O argumento `--trajectory-prediction` aceita arquivos `.csv` ou `.json` nos refe
 ```bash
 python -m pytest
 ```
-
-## Próximos Passos
-
-1. Desenvolver o estimador de estado / filtro de Kalman consumindo os fluxos sintéticos de IMU e GPS (`sensors.csv`).
-2. Exportar as estimativas do filtro no formato CSV ou JSON e inspecionar a acurácia 3D e os elipsoides de covariância via `--trajectory-prediction`.
