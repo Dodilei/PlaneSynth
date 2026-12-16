@@ -18,6 +18,32 @@ Este repositório reúne um simulador físico de voo com 6 graus de liberdade (6
 
 ---
 
+<div align="center">
+
+## Galeria Visual
+
+<!-- FIGURE 1 BLOCK -->
+<p></p>
+<div align="center" style="margin-bottom: 50px;">
+  <p style="margin: 0 0 5px 0; line-height: 1.2;">
+    Figura 1: Interface em tempo real do simulador de voo 6-DOF com controles, instrumentos e telemetria ao vivo.<br>
+  </p>
+  <img src=".docs/planesynth_ssht.png" alt="Interface do Simulador de Voo 6-DOF PlaneSynth" width="85%" style="margin-top: 5px;">
+</div>
+
+<!-- FIGURE 2 BLOCK -->
+<p></p>
+<div align="center" style="margin-bottom: 30px;">
+  <p style="margin: 0 0 5px 0; line-height: 1.2;">
+    Figura 2: Modo de visualização de predição com tubo de covariância 3D, vetor de erro e métricas de consistência em tempo real.<br>
+  </p>
+  <img src=".docs/predictionview_ssht.png" alt="Visualizador de Predição de Trajetória PlaneSynth" width="85%" style="margin-top: 5px;">
+</div>
+
+</div>
+
+---
+
 ## Arquitetura do Projeto
 
 O código é organizado em um núcleo modular de simulação e sensores (`planesynth/`) integrado a uma interface web em tempo real e a um ponto de entrada CLI (`main.py`).
