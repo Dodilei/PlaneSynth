@@ -1,0 +1,3389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flight Sim</title>
+  <style>
+    :root {
+      --bg: #0e131b;
+      --panel: #161d29;
+      --border: #283447;
+      --text: #e6edf7;
+      --muted: #8fa1ba;
+      --accent: #4a90e2;
+      --orange: #ff6b35;
+      --green: #3ddc97;
+      --red: #f25f5c;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .layout {
+      display: flex;
+      width: 100vw;
+      height: 100vh;
+    }
+    .viewport {
+      position: relative;
+      flex: 1 1 auto;
+      height: 100%;
+      background: radial-gradient(circle at 50% 35%, #172233 0%, #0b1017 100%);
+    }
+    #view3d {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    #view3d:active { cursor: grabbing; }
+    .hud-overlay {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      pointer-events: none;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .hud-bottom-left {
+      position: absolute;
+      bottom: 14px;
+      left: 16px;
+      pointer-events: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .hud-top-right {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+      pointer-events: none;
+      z-index: 5;
+      background: rgba(22, 29, 41, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 8px;
+      backdrop-filter: blur(6px);
+    }
+    #instrumentCanvas {
+      display: block;
+      width: 382px;
+      height: 128px;
+    }
+    .badge {
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(22, 29, 41, 0.85);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.coords {
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      font-size: 14px;
+      padding: 7px 14px;
+    }
+    .badge.landing {
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      font-size: 14px;
+      padding: 7px 14px;
+      border-color: rgba(61, 220, 151, 0.5);
+      align-items: center;
+      gap: 16px;
+    }
+    .landing-lbl {
+      color: var(--muted);
+      font-weight: 500;
+      margin-right: 4px;
+    }
+    .landing-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(61, 220, 151, 0.4); }
+    .badge.err { color: var(--red); border-color: rgba(242, 95, 92, 0.4); }
+    .badge.pred { color: #f0abfc; border-color: rgba(232, 121, 249, 0.5); }
+
+    .pred-only { display: none; }
+    body.prediction-mode .pred-only { display: block; }
+    body.prediction-mode .badge.pred-only { display: inline-flex; }
+    body.prediction-mode .sim-only { display: none !important; }
+
+    /* Slide-over Aircraft Configuration Pane */
+    .config-pane {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      bottom: 12px;
+      width: 340px;
+      background: rgba(22, 29, 41, 0.96);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      backdrop-filter: blur(8px);
+    }
+    .config-pane.open { display: flex; }
+    .config-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .config-header h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .config-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .config-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .param-group-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--accent);
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+    .param-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .param-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .param-field label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .param-field input[type="number"],
+    .param-field select {
+      width: 100%;
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 7px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .param-field input[type="number"]:focus,
+    .param-field select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .param-field input[type="number"]:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .path-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .path-toolbar select {
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+    .path-col-headers {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 24px;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      padding-bottom: 2px;
+    }
+    .path-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .path-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 24px;
+      gap: 6px;
+      align-items: center;
+    }
+    .path-row input[type="number"] {
+      width: 100%;
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 5px 6px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .path-row input[type="number"]:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .path-row button {
+      padding: 4px 0;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .path-empty {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      padding: 12px 6px;
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+    }
+    .path-sample-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 6px;
+      align-items: end;
+      background: #111722;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .path-sample-bar label {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .path-sample-bar input[type="number"] {
+      width: 100%;
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sidebar {
+      width: 326px;
+      flex: 0 0 326px;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0;
+      letter-spacing: 0.3px;
+    }
+    .section-title {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.85px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+    }
+    .slider-val {
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    input[type="range"] {
+      width: 100%;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .slider-with-trim {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .slider-with-trim input[type="range"] {
+      flex: 1 1 auto;
+      width: auto;
+      min-width: 0;
+    }
+    .trim-val {
+      font-size: 11px;
+      color: var(--muted);
+      margin-right: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    button.trim-btn {
+      padding: 2px 6px;
+      font-size: 11.5px;
+      line-height: 1.2;
+      min-width: 23px;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .session-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .session-save-row,
+    .session-replay-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .session-controls input[type="text"],
+    .session-controls select {
+      width: 100%;
+      min-width: 0;
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 7px;
+      font-size: 12px;
+    }
+    .session-controls input[type="text"]:focus,
+    .session-controls select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .session-controls select:disabled {
+      opacity: 0.7;
+      cursor: default;
+    }
+    .pred-opts-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pred-opts-row select {
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+    .pred-checks {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 8px;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .pred-checks label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    #predErrorChart {
+      display: block;
+      width: 100%;
+      height: 86px;
+      margin-top: 8px;
+      background: #111722;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    button {
+      background: #202a3a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    button:hover { background: #29364b; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.small { padding: 4px 8px; font-size: 11px; }
+    button.wide { grid-column: span 2; }
+    .telem-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .telem-card {
+      background: #111722;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 9px;
+    }
+    .telem-label {
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+    .telem-value {
+      font-size: 14px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+    .keys {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.48;
+      background: #111722;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 9px;
+    }
+    kbd {
+      background: #232f42;
+      border: 1px solid #354660;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 10.5px;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <div class="viewport">
+    <canvas id="view3d"></canvas>
+    <div class="hud-overlay">
+      <div id="statusBadge" class="badge">Connecting...</div>
+      <div id="predBadge" class="badge pred pred-only">Prediction Mode (View-Only)</div>
+      <div id="camBadge" class="badge">Camera: Follow (Drag to Orbit, Scroll to Zoom)</div>
+    </div>
+    <div class="hud-bottom-left">
+      <div id="coordBadge" class="badge coords">X: 0.0 m &nbsp; Y: 0.0 m &nbsp; Z: 0.0 m</div>
+      <div id="landingBadge" class="badge landing" style="display:none;"></div>
+    </div>
+    <div class="hud-top-right" aria-label="Attitude and Heading Indicators">
+      <canvas id="instrumentCanvas"></canvas>
+    </div>
+
+    <section id="configPane" class="config-pane" aria-label="Aircraft Configuration">
+      <div class="config-header">
+        <h2>Aircraft Parameters</h2>
+        <div class="config-actions">
+          <button id="btnResetParams" class="small">Reset Defaults</button>
+          <button id="btnCloseConfig" class="small" title="Close">&times;</button>
+        </div>
+      </div>
+      <div id="configBody" class="config-body"></div>
+    </section>
+
+    <section id="pathPane" class="config-pane" aria-label="Guide Path Configuration">
+      <div class="config-header">
+        <h2>Guide Path</h2>
+        <div class="config-actions">
+          <button id="btnSamplePath" class="small">Sample</button>
+          <button id="btnClearPath" class="small">Clear</button>
+          <button id="btnClosePath" class="small" title="Close">&times;</button>
+        </div>
+      </div>
+      <div class="config-body">
+        <div class="path-toolbar">
+          <label><input id="chkShowPath" type="checkbox" checked /> Show in 3D</label>
+          <label>Spline
+            <select id="selPathMethod">
+              <option value="pchip" selected>PCHIP</option>
+              <option value="cubic">Cubic</option>
+            </select>
+          </label>
+        </div>
+        <div class="path-sample-bar">
+          <label>Points
+            <input id="inpSamplePoints" type="number" min="2" max="50" step="1" value="10" />
+          </label>
+          <label>Smooth
+            <input id="inpSampleSmooth" type="number" min="0" max="20" step="1" value="2" />
+          </label>
+          <button id="btnSampleTrail" type="button" class="small">Sample Trail</button>
+        </div>
+        <div class="path-col-headers">
+          <span>X (East)</span>
+          <span>Y (North)</span>
+          <span>Z (Alt)</span>
+          <span></span>
+        </div>
+        <div id="pathRows" class="path-rows"></div>
+        <button id="btnAddPathPoint" type="button">+ Add Point</button>
+      </div>
+    </section>
+  </div>
+
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <h1>Flight Sim</h1>
+      <div class="config-actions sim-only">
+        <button id="btnTogglePath" class="small">Path</button>
+        <button id="btnToggleConfig" class="small">Config</button>
+      </div>
+    </div>
+
+    <div id="predPanel" class="pred-only">
+      <div class="section-title">Trajectory Prediction (View-Only)</div>
+      <div class="pred-opts-row">
+        <span>Confidence Envelope</span>
+        <select id="selPredSigma" aria-label="Confidence sigma scale">
+          <option value="1">1σ</option>
+          <option value="2" selected>2σ</option>
+          <option value="3">3σ</option>
+        </select>
+      </div>
+      <div class="pred-checks">
+        <label><input id="chkPredTube" type="checkbox" checked /> Uncertainty Tube</label>
+        <label><input id="chkPredEllipsoid" type="checkbox" checked /> 3D Ellipsoid</label>
+        <label><input id="chkPredConnector" type="checkbox" checked /> Error Vector</label>
+        <label><input id="chkPredGhostFull" type="checkbox" /> Full Preview</label>
+      </div>
+      <div class="telem-grid">
+        <div class="telem-card"><div class="telem-label">3D Pos Error</div><div id="pErr3d" class="telem-value">--</div></div>
+        <div class="telem-card"><div class="telem-label">Horiz / Vert</div><div id="pErrHV" class="telem-value">--</div></div>
+        <div class="telem-card"><div class="telem-label">Mahalanobis</div><div id="pMahal" class="telem-value">--</div></div>
+        <div class="telem-card"><div class="telem-label">Consistency</div><div id="pConsist" class="telem-value">--</div></div>
+        <div class="telem-card"><div class="telem-label">RMSE (3D)</div><div id="pRmse3d" class="telem-value">--</div></div>
+        <div class="telem-card"><div class="telem-label">Within 2σ</div><div id="pPct2s" class="telem-value">--</div></div>
+      </div>
+      <canvas id="predErrorChart"></canvas>
+    </div>
+
+    <div class="sim-only">
+      <div class="section-title">Flight Controls (Springy Surfaces)</div>
+      <div class="control-group">
+        <div class="slider-row">
+          <div class="slider-header"><span>Thrust (Persistent)</span><span id="valThrust" class="slider-val">0%</span></div>
+          <input id="slThrust" type="range" min="0" max="100" step="1" value="0" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-header">
+            <span>Elevator (+Nose Up)</span>
+            <span><span id="trimElevator" class="trim-val">Trim 0%</span><span id="valElevator" class="slider-val">0%</span></span>
+          </div>
+          <div class="slider-with-trim">
+            <button type="button" class="trim-btn" data-trim-surface="elevator" data-trim-delta="-2" title="Trim center -2%">&minus;</button>
+            <input id="slElevator" type="range" min="-100" max="100" step="1" value="0" />
+            <button type="button" class="trim-btn" data-trim-surface="elevator" data-trim-delta="2" title="Trim center +2%">+</button>
+            <button type="button" class="trim-btn" data-trim-surface="elevator" data-trim-reset="1" title="Reset trim to 0%">0</button>
+          </div>
+        </div>
+        <div class="slider-row">
+          <div class="slider-header">
+            <span>Ailerons (+Roll Right)</span>
+            <span><span id="trimAileron" class="trim-val">Trim 0%</span><span id="valAileron" class="slider-val">0%</span></span>
+          </div>
+          <div class="slider-with-trim">
+            <button type="button" class="trim-btn" data-trim-surface="aileron" data-trim-delta="-2" title="Trim center -2%">&minus;</button>
+            <input id="slAileron" type="range" min="-100" max="100" step="1" value="0" />
+            <button type="button" class="trim-btn" data-trim-surface="aileron" data-trim-delta="2" title="Trim center +2%">+</button>
+            <button type="button" class="trim-btn" data-trim-surface="aileron" data-trim-reset="1" title="Reset trim to 0%">0</button>
+          </div>
+        </div>
+        <div class="slider-row">
+          <div class="slider-header">
+            <span>Rudder (+Yaw Right)</span>
+            <span><span id="trimRudder" class="trim-val">Trim 0%</span><span id="valRudder" class="slider-val">0%</span></span>
+          </div>
+          <div class="slider-with-trim">
+            <button type="button" class="trim-btn" data-trim-surface="rudder" data-trim-delta="-2" title="Trim center -2%">&minus;</button>
+            <input id="slRudder" type="range" min="-100" max="100" step="1" value="0" />
+            <button type="button" class="trim-btn" data-trim-surface="rudder" data-trim-delta="2" title="Trim center +2%">+</button>
+            <button type="button" class="trim-btn" data-trim-surface="rudder" data-trim-reset="1" title="Reset trim to 0%">0</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnPause" class="primary">Pause</button>
+      <button id="btnCenter" class="sim-only">Center Surfaces</button>
+      <button id="btnReset" class="sim-only">Reset Sim</button>
+      <button id="btnClear">Clear Trail</button>
+      <button id="btnSaveState" class="sim-only">Save State</button>
+      <button id="btnLoadState" class="sim-only">Load State</button>
+      <button id="btnCamera" class="wide">Switch to Free Camera</button>
+    </div>
+
+    <div>
+      <div class="section-title">Trajectory Strip</div>
+      <div class="param-grid">
+        <div class="param-field">
+          <label for="trailMode">Permanence</label>
+          <select id="trailMode">
+            <option value="distance">Distance (m)</option>
+            <option value="time">Time (s)</option>
+            <option value="unlimited">Unlimited</option>
+          </select>
+        </div>
+        <div class="param-field">
+          <label id="lblTrailLimit" for="trailLimit">Max Distance (m)</label>
+          <input id="trailLimit" type="number" min="1" step="any" />
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Session Recording &amp; Replay</div>
+      <div class="session-controls">
+        <div class="session-save-row sim-only">
+          <input id="inpSessionName" type="text" placeholder="Session name (optional)" aria-label="Session name" />
+          <button id="btnSaveSession" type="button" class="small">Save Session</button>
+        </div>
+        <div class="session-replay-row">
+          <select id="selSession" aria-label="Saved sessions"></select>
+          <button id="btnReplaySession" type="button" class="small primary">Replay</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Live Telemetry</div>
+      <div class="telem-grid">
+        <div class="telem-card"><div class="telem-label">Time</div><div id="tTime" class="telem-value">0.0 s</div></div>
+        <div class="telem-card"><div class="telem-label">Airspeed</div><div id="tSpeed" class="telem-value">0.0 m/s</div></div>
+        <div class="telem-card"><div class="telem-label">Altitude</div><div id="tAlt" class="telem-value">0.0 m</div></div>
+        <div class="telem-card"><div class="telem-label">Heading</div><div id="tYaw" class="telem-value">0.0°</div></div>
+        <div class="telem-card"><div class="telem-label">Roll</div><div id="tRoll" class="telem-value">0.0°</div></div>
+        <div class="telem-card"><div class="telem-label">Pitch</div><div id="tPitch" class="telem-value">0.0°</div></div>
+        <div class="telem-card"><div class="telem-label">AoA (α)</div><div id="tAlpha" class="telem-value">0.0°</div></div>
+        <div class="telem-card"><div class="telem-label">Sideslip (β)</div><div id="tBeta" class="telem-value">0.0°</div></div>
+      </div>
+    </div>
+
+    <div class="sim-only">
+      <div class="section-title">Keyboard Controls</div>
+      <div class="keys">
+        <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Elevator (spring)<br />
+        <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Ailerons (spring)<br />
+        <kbd>Q</kbd>/<kbd>E</kbd> Rudder (spring) &nbsp;·&nbsp; <kbd>R</kbd>/<kbd>F</kbd> Thrust<br />
+        <kbd>C</kbd> Center &nbsp;·&nbsp; <kbd>Space</kbd> Pause &nbsp;·&nbsp; <kbd>X</kbd> Reset
+      </div>
+    </div>
+    <div class="pred-only">
+      <div class="section-title">Playback Controls</div>
+      <div class="keys">
+        <kbd>Space</kbd> Play / Pause &nbsp;·&nbsp; Drag to Orbit &nbsp;·&nbsp; Scroll to Zoom
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const CHARGE_RATE = 125; // %/s (0.8 s from 0% to 100%)
+  const SPRING_RATE = 220; // %/s return to center when unpressed
+  const THRUST_RATE = 50;  // %/s (persistent)
+
+  const canvas = document.getElementById("view3d");
+  const ctx = canvas.getContext("2d");
+  const tubeCanvas = document.createElement("canvas");
+  const tubeCtx = tubeCanvas.getContext("2d");
+  const instCanvas = document.getElementById("instrumentCanvas");
+  const instCtx = instCanvas.getContext("2d");
+  const INST_W = 424;
+  const INST_H = 142;
+  const INST_SCALE = 0.9;
+
+  const statusBadge = document.getElementById("statusBadge");
+  const camBadge = document.getElementById("camBadge");
+  const coordBadge = document.getElementById("coordBadge");
+  const landingBadge = document.getElementById("landingBadge");
+
+  const slThrust = document.getElementById("slThrust");
+  const slElevator = document.getElementById("slElevator");
+  const slAileron = document.getElementById("slAileron");
+  const slRudder = document.getElementById("slRudder");
+
+  const valThrust = document.getElementById("valThrust");
+  const valElevator = document.getElementById("valElevator");
+  const valAileron = document.getElementById("valAileron");
+  const valRudder = document.getElementById("valRudder");
+  const trimLabels = {
+    elevator: document.getElementById("trimElevator"),
+    aileron: document.getElementById("trimAileron"),
+    rudder: document.getElementById("trimRudder"),
+  };
+
+  const btnPause = document.getElementById("btnPause");
+  const btnCenter = document.getElementById("btnCenter");
+  const btnReset = document.getElementById("btnReset");
+  const btnClear = document.getElementById("btnClear");
+  const btnSaveState = document.getElementById("btnSaveState");
+  const btnLoadState = document.getElementById("btnLoadState");
+  const btnCamera = document.getElementById("btnCamera");
+  const inpSessionName = document.getElementById("inpSessionName");
+  const btnSaveSession = document.getElementById("btnSaveSession");
+  const selSession = document.getElementById("selSession");
+  const btnReplaySession = document.getElementById("btnReplaySession");
+  const predBadge = document.getElementById("predBadge");
+  const selPredSigma = document.getElementById("selPredSigma");
+  const chkPredTube = document.getElementById("chkPredTube");
+  const chkPredEllipsoid = document.getElementById("chkPredEllipsoid");
+  const chkPredConnector = document.getElementById("chkPredConnector");
+  const chkPredGhostFull = document.getElementById("chkPredGhostFull");
+  const pErr3d = document.getElementById("pErr3d");
+  const pErrHV = document.getElementById("pErrHV");
+  const pMahal = document.getElementById("pMahal");
+  const pConsist = document.getElementById("pConsist");
+  const pRmse3d = document.getElementById("pRmse3d");
+  const pPct2s = document.getElementById("pPct2s");
+  const predChartCanvas = document.getElementById("predErrorChart");
+  const predChartCtx = predChartCanvas ? predChartCanvas.getContext("2d") : null;
+
+  const configPane = document.getElementById("configPane");
+  const configBody = document.getElementById("configBody");
+  const btnToggleConfig = document.getElementById("btnToggleConfig");
+  const btnCloseConfig = document.getElementById("btnCloseConfig");
+  const btnResetParams = document.getElementById("btnResetParams");
+
+  const pathPane = document.getElementById("pathPane");
+  const pathRows = document.getElementById("pathRows");
+  const btnTogglePath = document.getElementById("btnTogglePath");
+  const btnClosePath = document.getElementById("btnClosePath");
+  const btnSamplePath = document.getElementById("btnSamplePath");
+  const btnClearPath = document.getElementById("btnClearPath");
+  const btnAddPathPoint = document.getElementById("btnAddPathPoint");
+  const btnSampleTrail = document.getElementById("btnSampleTrail");
+  const inpSamplePoints = document.getElementById("inpSamplePoints");
+  const inpSampleSmooth = document.getElementById("inpSampleSmooth");
+  const chkShowPath = document.getElementById("chkShowPath");
+  const selPathMethod = document.getElementById("selPathMethod");
+
+  const elTime = document.getElementById("tTime");
+  const elSpeed = document.getElementById("tSpeed");
+  const elAlt = document.getElementById("tAlt");
+  const elYaw = document.getElementById("tYaw");
+  const elRoll = document.getElementById("tRoll");
+  const elPitch = document.getElementById("tPitch");
+  const elAlpha = document.getElementById("tAlpha");
+  const elBeta = document.getElementById("tBeta");
+
+  let defaultThrust = 0;
+  let initializedFromTel = false;
+  let resetPending = false;
+  let wasAirborne = false;
+  let prevTel = null;
+  let lastLandingSimT = null;
+  let landingExpiresAtSimT = null;
+  const ctrl = { thrust: 0, elevator: 0, aileron: 0, rudder: 0 };
+  const trim = { elevator: 0, aileron: 0, rudder: 0 };
+  const sliderDragging = { elevator: false, aileron: false, rudder: false };
+
+  const state = {
+    paused: false,
+    replaying: false,
+    viewOnly: false,
+    lockedSession: null,
+    prediction: null,
+    predSigma: 2,
+    predShowTube: true,
+    predShowEllipsoid: true,
+    predShowConnector: true,
+    predShowGhostFull: false,
+    predTrail: [],
+    predArcLen: 0,
+    predDistSinceRing: 0,
+    predCurrent: null,
+    predMetrics: {
+      samples: 0,
+      sumSq3d: 0,
+      in2s: 0,
+      history: [],
+    },
+    followCam: true,
+    camYaw: Math.PI - 0.35,
+    camPitch: 0.35,
+    camDist: 42,
+    camTarget: [0, 0, 0],
+    trail: [],
+    trailMode: "distance",
+    trailDistance: 500,
+    trailTime: 30,
+    trailArcLen: 0,
+    distSinceYawTick: 0,
+    latest: null,
+    keysDown: new Set(),
+    guidePoints: [],
+    guideCurve: [],
+    showGuidePath: true,
+    wingspan: 2.4,
+    aircraftParams: {
+      mass: 12.0,
+      g: 9.81,
+      rho: 1.225,
+      wing_area: 0.65,
+      cl0: 0.35,
+      cl_alpha: 4.8,
+      alpha_stall_deg: 18.0,
+    },
+  };
+
+  function syncSliderUI() {
+    slThrust.value = Math.round(ctrl.thrust);
+    slElevator.value = Math.round(ctrl.elevator);
+    slAileron.value = Math.round(ctrl.aileron);
+    slRudder.value = Math.round(ctrl.rudder);
+    valThrust.textContent = `${Math.round(ctrl.thrust)}%`;
+    valElevator.textContent = `${Math.round(ctrl.elevator)}%`;
+    valAileron.textContent = `${Math.round(ctrl.aileron)}%`;
+    valRudder.textContent = `${Math.round(ctrl.rudder)}%`;
+    for (const key of ["elevator", "aileron", "rudder"]) {
+      const tv = Math.round(trim[key]);
+      trimLabels[key].textContent = `Trim ${tv > 0 ? "+" : ""}${tv}%`;
+    }
+  }
+
+  function pruneTrail() {
+    if (state.trail.length > 1 && state.trailMode !== "unlimited") {
+      const latest = state.trail[state.trail.length - 1];
+      if (state.trailMode === "distance") {
+        const cutoffS = latest.s - Math.max(1, state.trailDistance);
+        while (state.trail.length > 1 && state.trail[0].s < cutoffS) {
+          state.trail.shift();
+        }
+      } else if (state.trailMode === "time") {
+        const cutoffT = latest.t - Math.max(0.5, state.trailTime);
+        while (state.trail.length > 1 && state.trail[0].t < cutoffT) {
+          state.trail.shift();
+        }
+      }
+    }
+    if (state.predTrail.length > 1 && state.trailMode !== "unlimited") {
+      const latestP = state.predTrail[state.predTrail.length - 1];
+      if (state.trailMode === "distance") {
+        const cutoffS = latestP.s - Math.max(1, state.trailDistance);
+        while (state.predTrail.length > 1 && state.predTrail[0].s < cutoffS) {
+          state.predTrail.shift();
+        }
+      } else if (state.trailMode === "time") {
+        const cutoffT = latestP.t - Math.max(0.5, state.trailTime);
+        while (state.predTrail.length > 1 && state.predTrail[0].t < cutoffT) {
+          state.predTrail.shift();
+        }
+      }
+    }
+  }
+
+  function resetPredictionVisuals() {
+    state.predTrail = [];
+    state.predArcLen = 0;
+    state.predDistSinceRing = 0;
+    state.predCurrent = null;
+    state.predMetrics = { samples: 0, sumSq3d: 0, in2s: 0, history: [] };
+    if (pErr3d) pErr3d.textContent = "--";
+    if (pErrHV) pErrHV.textContent = "--";
+    if (pMahal) { pMahal.textContent = "--"; pMahal.style.color = ""; }
+    if (pConsist) { pConsist.textContent = "--"; pConsist.style.color = ""; }
+    if (pRmse3d) pRmse3d.textContent = "--";
+    if (pPct2s) pPct2s.textContent = "--";
+    drawPredErrorChart();
+  }
+
+  let ws = null;
+  let lastSendMs = 0;
+  function sendControls(force = false) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const now = performance.now();
+    if (!force && now - lastSendMs < 30) return;
+    lastSendMs = now;
+    if (state.viewOnly) {
+      ws.send(JSON.stringify({ paused: state.paused }));
+      return;
+    }
+    ws.send(JSON.stringify({
+      thrust_pct: ctrl.thrust,
+      elevator_pct: ctrl.elevator,
+      aileron_pct: ctrl.aileron,
+      rudder_pct: ctrl.rudder,
+      paused: state.paused,
+    }));
+  }
+
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => {
+      statusBadge.textContent = "Connected";
+      statusBadge.className = "badge ok";
+      initializedFromTel = false;
+    };
+    ws.onclose = () => {
+      statusBadge.textContent = "Disconnected (retrying...)";
+      statusBadge.className = "badge err";
+      setTimeout(connect, 1000);
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "session_saved") {
+        flashButton(btnSaveSession, "Saved ✓", "Save Session");
+        if (inpSessionName) inpSessionName.value = "";
+        refreshSessionsList(msg.name);
+        return;
+      }
+      if (msg.type === "session_loaded") {
+        state.paused = false;
+        state.replaying = true;
+        btnPause.textContent = "Pause";
+        state.trail = [];
+        state.trailArcLen = 0;
+        state.distSinceYawTick = 0;
+        resetPredictionVisuals();
+        wasAirborne = false;
+        prevTel = null;
+        lastLandingSimT = null;
+        landingExpiresAtSimT = null;
+        landingBadge.style.display = "none";
+        if (msg.config) {
+          applyLoadedConfig(msg.config, false);
+        }
+        flashButton(btnReplaySession, "Replaying", "Replay");
+        return;
+      }
+      if (msg.type === "error") {
+        return;
+      }
+      const tel = msg;
+      const wasReplaying = state.replaying;
+      state.replaying = Boolean(tel.replaying);
+      if (tel.cmd && (state.replaying || wasReplaying)) {
+        ctrl.thrust = Number(tel.cmd.thrust_pct) || 0;
+        ctrl.elevator = Number(tel.cmd.elevator_pct) || 0;
+        ctrl.aileron = Number(tel.cmd.aileron_pct) || 0;
+        ctrl.rudder = Number(tel.cmd.rudder_pct) || 0;
+        syncSliderUI();
+      }
+      if (wasReplaying && !state.replaying && tel.paused) {
+        state.paused = true;
+        btnPause.textContent = "Resume";
+      }
+      if (state.viewOnly && typeof tel.paused === "boolean") {
+        state.paused = tel.paused;
+        btnPause.textContent = state.paused ? "Resume" : "Pause";
+      }
+      if (!initializedFromTel) {
+        defaultThrust = tel.altitude <= 0.1 && tel.airspeed < 1.0 ? 0 : 48;
+        ctrl.thrust = defaultThrust;
+        syncSliderUI();
+        initializedFromTel = true;
+      }
+      if (tel.t === 0 || (prevTel && tel.t < prevTel.t)) {
+        resetPending = false;
+        state.trail = [];
+        state.trailArcLen = 0;
+        state.distSinceYawTick = 0;
+        resetPredictionVisuals();
+      }
+      state.latest = tel;
+      if (state.prediction) {
+        const predSample = samplePredictionAt(tel.t);
+        state.predCurrent = predSample;
+        if (predSample && !resetPending) {
+          const prevP = state.predTrail[state.predTrail.length - 1];
+          const dsP = prevP
+            ? Math.hypot(
+                predSample.pos[0] - prevP.pos[0],
+                predSample.pos[1] - prevP.pos[1],
+                predSample.pos[2] - prevP.pos[2]
+              )
+            : 0;
+          if (!prevP || dsP >= 0.25 || (tel.t - prevP.t) >= 0.25) {
+            state.predArcLen += dsP;
+            state.predDistSinceRing += dsP;
+            let ring = !prevP;
+            if (state.predDistSinceRing >= 5.0) {
+              ring = true;
+              state.predDistSinceRing = 0;
+            }
+            state.predTrail.push({
+              pos: predSample.pos,
+              cov: predSample.cov,
+              t: tel.t,
+              s: state.predArcLen,
+              ring,
+            });
+          }
+          if (!prevTel || tel.t > prevTel.t + 1e-6) {
+            updatePredictionMetrics(tel, predSample);
+          }
+        }
+      }
+      if (!resetPending) {
+        const prev = state.trail[state.trail.length - 1];
+        const ds = prev
+          ? Math.hypot(tel.pos[0] - prev.pos[0], tel.pos[1] - prev.pos[1], tel.pos[2] - prev.pos[2])
+          : 0;
+        if (!prev || ds >= 0.25) {
+          let yawTick = !prev;
+          if (prev) {
+            let dyaw = tel.yaw_deg - prev.yaw_deg;
+            while (dyaw > 180) dyaw -= 360;
+            while (dyaw < -180) dyaw += 360;
+            const dt = Math.max(1e-3, tel.t - prev.t);
+            const yawRate = Math.abs(dyaw) / dt;
+            const spacing = Math.max(0.25, Math.min(5.0, 5.0 / (1.0 + yawRate / 8.0)));
+            state.distSinceYawTick += ds;
+            if (state.distSinceYawTick >= spacing) {
+              yawTick = true;
+              state.distSinceYawTick = 0;
+            }
+          } else {
+            state.trailArcLen = 0;
+            state.distSinceYawTick = 0;
+          }
+          state.trailArcLen += ds;
+          state.trail.push({
+            pos: tel.pos,
+            right: tel.right,
+            yaw_deg: tel.yaw_deg,
+            t: tel.t,
+            s: state.trailArcLen,
+            yawTick,
+          });
+          pruneTrail();
+        }
+      }
+      if (state.followCam) {
+        state.camTarget = [tel.pos[0], tel.pos[1], tel.pos[2]];
+      }
+      elTime.textContent = `${tel.t.toFixed(1)} s`;
+      elSpeed.textContent = `${tel.airspeed.toFixed(1)} m/s`;
+      elAlt.textContent = `${tel.altitude.toFixed(1)} m`;
+      elYaw.textContent = `${tel.yaw_deg.toFixed(1)}°`;
+      elRoll.textContent = `${tel.roll_deg.toFixed(1)}°`;
+      elPitch.textContent = `${tel.pitch_deg.toFixed(1)}°`;
+      elAlpha.textContent = `${tel.alpha_deg.toFixed(1)}°`;
+      elBeta.textContent = `${tel.beta_deg.toFixed(1)}°`;
+      coordBadge.textContent = `X: ${tel.pos[0].toFixed(1)} m \u00a0 Y: ${tel.pos[1].toFixed(1)} m \u00a0 Z: ${tel.pos[2].toFixed(1)} m`;
+
+      if (tel.t === 0) {
+        wasAirborne = false;
+        prevTel = null;
+        lastLandingSimT = null;
+        landingExpiresAtSimT = null;
+        landingBadge.style.display = "none";
+      } else {
+        if (tel.altitude > 0.25) {
+          wasAirborne = true;
+        } else if (wasAirborne && tel.altitude <= 0.05) {
+          wasAirborne = false;
+          if (lastLandingSimT === null || (tel.t - lastLandingSimT) >= 5.0) {
+            lastLandingSimT = tel.t;
+            landingExpiresAtSimT = tel.t + 30.0;
+            const vVert = (Math.abs(tel.vel[2]) < 1e-3 && prevTel) ? prevTel.vel[2] : tel.vel[2];
+            const vHoriz = Math.hypot(tel.vel[0], tel.vel[1]);
+            const pitchDeg = tel.pitch_deg;
+            let html =
+              `<span><span class="landing-lbl">Vh</span>${vHoriz.toFixed(1)} m/s</span>` +
+              `<span><span class="landing-lbl">Vv</span>${vVert.toFixed(1)} m/s</span>` +
+              `<span><span class="landing-lbl">Pitch</span>${pitchDeg.toFixed(1)}°</span>`;
+            const lx = tel.pos[0];
+            const ly = tel.pos[1];
+            if (lx >= -50 && lx <= 50 && ly >= -6 && ly <= 6) {
+              const clDist = Math.abs(ly);
+              const d90 = ((tel.yaw_deg - 90 + 540) % 360) - 180;
+              const d270 = ((tel.yaw_deg - 270 + 540) % 360) - 180;
+              const skew = Math.abs(d90) <= Math.abs(d270) ? d90 : d270;
+              const skewStr = `${skew > 0 ? "+" : ""}${skew.toFixed(1)}°`;
+              html +=
+                `<span class="landing-sep"></span>` +
+                `<span><span class="landing-lbl">CL Dist</span>${clDist.toFixed(2)} m</span>` +
+                `<span><span class="landing-lbl">Skew</span>${skewStr}</span>`;
+            }
+            landingBadge.innerHTML = html;
+            landingBadge.style.display = "inline-flex";
+          }
+        }
+        if (landingExpiresAtSimT !== null && tel.t > landingExpiresAtSimT) {
+          landingBadge.style.display = "none";
+          landingExpiresAtSimT = null;
+        }
+      }
+      prevTel = tel;
+    };
+  }
+
+  // Slider interaction + spring release on pointerup
+  slThrust.addEventListener("input", () => {
+    ctrl.thrust = Number(slThrust.value);
+    syncSliderUI();
+    sendControls(true);
+  });
+
+  const surfaceSliders = [
+    ["elevator", slElevator],
+    ["aileron", slAileron],
+    ["rudder", slRudder],
+  ];
+  for (const [key, sl] of surfaceSliders) {
+    sl.addEventListener("pointerdown", () => { sliderDragging[key] = true; });
+    sl.addEventListener("input", () => {
+      ctrl[key] = Number(sl.value);
+      syncSliderUI();
+      sendControls(true);
+    });
+  }
+  const releaseSliders = () => {
+    sliderDragging.elevator = false;
+    sliderDragging.aileron = false;
+    sliderDragging.rudder = false;
+  };
+  window.addEventListener("pointerup", releaseSliders);
+  window.addEventListener("pointercancel", releaseSliders);
+
+  function centerSurfaces() {
+    if (state.viewOnly) return;
+    ctrl.elevator = trim.elevator;
+    ctrl.aileron = trim.aileron;
+    ctrl.rudder = trim.rudder;
+    syncSliderUI();
+    sendControls(true);
+  }
+
+  function resetSim() {
+    if (state.viewOnly) return;
+    ctrl.thrust = defaultThrust;
+    ctrl.elevator = trim.elevator;
+    ctrl.aileron = trim.aileron;
+    ctrl.rudder = trim.rudder;
+    state.paused = false;
+    state.replaying = false;
+    btnPause.textContent = "Pause";
+    state.trail = [];
+    state.trailArcLen = 0;
+    state.distSinceYawTick = 0;
+    wasAirborne = false;
+    prevTel = null;
+    lastLandingSimT = null;
+    landingExpiresAtSimT = null;
+    landingBadge.style.display = "none";
+    syncSliderUI();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      resetPending = true;
+      ws.send(JSON.stringify({ reset: true }));
+      sendControls(true);
+    }
+  }
+
+  document.querySelectorAll(".trim-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.trimSurface;
+      if (!key) return;
+      if (btn.dataset.trimReset) {
+        trim[key] = 0;
+        ctrl[key] = 0;
+      } else {
+        const delta = Number(btn.dataset.trimDelta || 0);
+        const nextTrim = Math.max(-100, Math.min(100, trim[key] + delta));
+        const appliedDelta = nextTrim - trim[key];
+        trim[key] = nextTrim;
+        ctrl[key] = Math.max(-100, Math.min(100, ctrl[key] + appliedDelta));
+      }
+      syncSliderUI();
+      sendControls(true);
+    });
+  });
+
+  btnPause.addEventListener("click", () => {
+    state.paused = !state.paused;
+    btnPause.textContent = state.paused ? "Resume" : "Pause";
+    sendControls(true);
+  });
+  btnCenter.addEventListener("click", centerSurfaces);
+  btnReset.addEventListener("click", resetSim);
+  btnClear.addEventListener("click", () => {
+    state.trail = [];
+    state.trailArcLen = 0;
+    state.distSinceYawTick = 0;
+    state.predTrail = [];
+    state.predArcLen = 0;
+    state.predDistSinceRing = 0;
+  });
+  function getPlaneHeadingYaw() {
+    if (state.latest && state.latest.forward) {
+      return Math.atan2(state.latest.forward[1], state.latest.forward[0]);
+    }
+    return 0;
+  }
+
+  btnCamera.addEventListener("click", () => {
+    const planeYaw = getPlaneHeadingYaw();
+    state.followCam = !state.followCam;
+    if (state.followCam) {
+      state.camYaw -= planeYaw;
+    } else {
+      state.camYaw += planeYaw;
+    }
+    btnCamera.textContent = state.followCam ? "Switch to Free Camera" : "Switch to Follow Camera";
+    camBadge.textContent = state.followCam
+      ? "Camera: Follow (Drag to Orbit, Scroll to Zoom)"
+      : "Camera: Free (Drag to Orbit, Shift+Drag to Pan, Scroll to Zoom)";
+  });
+
+  // Aircraft Parameters Config Pane
+  const PARAM_GROUPS = [
+    {
+      title: "Mass & Geometry",
+      fields: [
+        ["mass", "Mass (kg)"],
+        ["wing_area", "Wing Area (m²)"],
+        ["wingspan", "Wingspan (m)"],
+        ["mean_chord", "Mean Chord (m)"],
+        ["ix", "Ix (kg·m²)"],
+        ["iy", "Iy (kg·m²)"],
+        ["iz", "Iz (kg·m²)"],
+        ["rho", "Air Density (kg/m³)"],
+        ["g", "Gravity (m/s²)"],
+      ],
+    },
+    {
+      title: "Propulsion & Limits",
+      fields: [
+        ["max_thrust", "Max Thrust (N)"],
+        ["thrust_poly_deg", "Thrust Poly Deg (n)"],
+        ["thrust_vel_coef", "Thrust Vel Coef (a)"],
+        ["max_elevator_deg", "Max Elevator (°)"],
+        ["max_aileron_deg", "Max Aileron (°)"],
+        ["max_rudder_deg", "Max Rudder (°)"],
+        ["alpha_stall_deg", "Stall Alpha (°)"],
+      ],
+    },
+    {
+      title: "Lift, Drag & Ground",
+      fields: [
+        ["wing_incidence_deg", "Wing Incidence (°)"],
+        ["cl0", "CL0"],
+        ["cl_alpha", "CL_alpha"],
+        ["cl_q", "CL_q"],
+        ["cl_de", "CL_de"],
+        ["cd0", "CD0"],
+        ["k_induced", "k_induced"],
+        ["cd_beta", "CD_beta"],
+        ["cd_de", "CD_de (Elevator)"],
+        ["cd_da", "CD_da (Aileron)"],
+        ["cd_dr", "CD_dr (Rudder)"],
+        ["ge_lift_gain", "Ground Effect Lift"],
+        ["ge_drag_reduction", "Ground Effect Drag Red."],
+        ["mu_rolling", "Rolling Friction (μ)"],
+        ["cy_beta", "CY_beta"],
+        ["cy_dr", "CY_dr"],
+      ],
+    },
+    {
+      title: "Pitch, Roll & Yaw Moments",
+      fields: [
+        ["cm0", "Cm0"],
+        ["cm_alpha", "Cm_alpha"],
+        ["cm_q", "Cm_q"],
+        ["cm_de", "Cm_de"],
+        ["cl_beta", "Cl_beta"],
+        ["cl_p", "Cl_p"],
+        ["cl_r", "Cl_r"],
+        ["cl_da", "Cl_da"],
+        ["cl_dr", "Cl_dr"],
+        ["cn_beta", "Cn_beta"],
+        ["cn_p", "Cn_p"],
+        ["cn_r", "Cn_r"],
+        ["cn_da", "Cn_da"],
+        ["cn_dr", "Cn_dr"],
+      ],
+    },
+  ];
+
+  const paramInputs = {};
+  const selTrailMode = document.getElementById("trailMode");
+  const inpTrailLimit = document.getElementById("trailLimit");
+  const lblTrailLimit = document.getElementById("lblTrailLimit");
+  let selWingConfig = null;
+
+  selTrailMode.addEventListener("change", () => {
+    state.trailMode = selTrailMode.value;
+    syncTrailConfigUI();
+    pruneTrail();
+  });
+  inpTrailLimit.addEventListener("change", () => {
+    const val = Number(inpTrailLimit.value);
+    if (!Number.isFinite(val)) {
+      syncTrailConfigUI();
+      return;
+    }
+    if (state.trailMode === "time") {
+      state.trailTime = Math.max(0.5, val);
+    } else if (state.trailMode === "distance") {
+      state.trailDistance = Math.max(1, val);
+    }
+    syncTrailConfigUI();
+    pruneTrail();
+  });
+
+  const WING_CONFIG_PRESETS = {
+    high: 0.15,
+    neutral: 0.0,
+    low: -0.15,
+  };
+
+  function syncWingConfigUI() {
+    if (!selWingConfig || !paramInputs.wing_cg_offset) return;
+    const val = Number(paramInputs.wing_cg_offset.value);
+    if (!Number.isFinite(val)) return;
+    if (Math.abs(val - WING_CONFIG_PRESETS.high) < 1e-6) {
+      selWingConfig.value = "high";
+    } else if (Math.abs(val - WING_CONFIG_PRESETS.neutral) < 1e-6) {
+      selWingConfig.value = "neutral";
+    } else if (Math.abs(val - WING_CONFIG_PRESETS.low) < 1e-6) {
+      selWingConfig.value = "low";
+    } else {
+      selWingConfig.value = "custom";
+    }
+  }
+
+  function syncTrailConfigUI() {
+    if (!selTrailMode || !inpTrailLimit || !lblTrailLimit) return;
+    selTrailMode.value = state.trailMode;
+    if (state.trailMode === "unlimited") {
+      lblTrailLimit.textContent = "Limit";
+      inpTrailLimit.value = "";
+      inpTrailLimit.placeholder = "Unlimited";
+      inpTrailLimit.disabled = true;
+    } else if (state.trailMode === "time") {
+      lblTrailLimit.textContent = "Max Time (s)";
+      inpTrailLimit.placeholder = "";
+      inpTrailLimit.disabled = false;
+      inpTrailLimit.value = state.trailTime;
+    } else {
+      lblTrailLimit.textContent = "Max Distance (m)";
+      inpTrailLimit.placeholder = "";
+      inpTrailLimit.disabled = false;
+      inpTrailLimit.value = state.trailDistance;
+    }
+  }
+
+  function buildConfigUI() {
+    configBody.innerHTML = "";
+    syncTrailConfigUI();
+
+    for (const grp of PARAM_GROUPS) {
+      const wrap = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "param-group-title";
+      title.textContent = grp.title;
+      wrap.appendChild(title);
+
+      const grid = document.createElement("div");
+      grid.className = "param-grid";
+      for (const [key, labelText] of grp.fields) {
+        const field = document.createElement("div");
+        field.className = "param-field";
+        const lbl = document.createElement("label");
+        lbl.textContent = labelText;
+        lbl.htmlFor = `param_${key}`;
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.step = "any";
+        inp.id = `param_${key}`;
+        inp.addEventListener("change", () => {
+          const val = Number(inp.value);
+          if (Number.isFinite(val)) {
+            state.aircraftParams[key] = val;
+            if (key === "wingspan") {
+              state.wingspan = Math.max(1e-3, val);
+            }
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ params: { [key]: val } }));
+            }
+          }
+        });
+        paramInputs[key] = inp;
+        field.appendChild(lbl);
+        field.appendChild(inp);
+        grid.appendChild(field);
+      }
+
+      if (grp.title === "Mass & Geometry") {
+        const wingModeField = document.createElement("div");
+        wingModeField.className = "param-field";
+        const wingModeLbl = document.createElement("label");
+        wingModeLbl.textContent = "Wing Config";
+        wingModeLbl.htmlFor = "wingConfigPreset";
+        selWingConfig = document.createElement("select");
+        selWingConfig.id = "wingConfigPreset";
+        for (const [val, text] of [
+          ["high", "High Wing (+0.15 m)"],
+          ["neutral", "Neutral (0.0 m)"],
+          ["low", "Low Wing (-0.15 m)"],
+          ["custom", "Custom"],
+        ]) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = text;
+          selWingConfig.appendChild(opt);
+        }
+        wingModeField.appendChild(wingModeLbl);
+        wingModeField.appendChild(selWingConfig);
+        grid.appendChild(wingModeField);
+
+        const wingOffsetField = document.createElement("div");
+        wingOffsetField.className = "param-field";
+        const wingOffsetLbl = document.createElement("label");
+        wingOffsetLbl.textContent = "Wing CG Offset (m)";
+        wingOffsetLbl.htmlFor = "param_wing_cg_offset";
+        const inpWingOffset = document.createElement("input");
+        inpWingOffset.type = "number";
+        inpWingOffset.step = "0.01";
+        inpWingOffset.id = "param_wing_cg_offset";
+        inpWingOffset.value = "0";
+        paramInputs["wing_cg_offset"] = inpWingOffset;
+
+        const sendWingOffset = (val) => {
+          state.aircraftParams["wing_cg_offset"] = val;
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ params: { wing_cg_offset: val } }));
+          }
+        };
+
+        selWingConfig.addEventListener("change", () => {
+          const preset = selWingConfig.value;
+          if (preset in WING_CONFIG_PRESETS) {
+            const val = WING_CONFIG_PRESETS[preset];
+            inpWingOffset.value = val;
+            sendWingOffset(val);
+          }
+        });
+        inpWingOffset.addEventListener("change", () => {
+          const val = Number(inpWingOffset.value);
+          if (Number.isFinite(val)) {
+            sendWingOffset(val);
+            syncWingConfigUI();
+          }
+        });
+
+        wingOffsetField.appendChild(wingOffsetLbl);
+        wingOffsetField.appendChild(inpWingOffset);
+        grid.appendChild(wingOffsetField);
+      }
+
+      wrap.appendChild(grid);
+      configBody.appendChild(wrap);
+    }
+    syncWingConfigUI();
+  }
+
+  async function loadParamsIntoForm() {
+    try {
+      const resp = await fetch("/api/params");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      for (const [key, inp] of Object.entries(paramInputs)) {
+        if (key in data) inp.value = data[key];
+      }
+      for (const [key, val] of Object.entries(data)) {
+        if (Number.isFinite(Number(val))) state.aircraftParams[key] = Number(val);
+      }
+      if ("wingspan" in data && Number.isFinite(Number(data.wingspan))) {
+        state.wingspan = Math.max(1e-3, Number(data.wingspan));
+      }
+      syncWingConfigUI();
+    } catch (_) {
+      // ignore transient startup errors
+    }
+  }
+
+  btnToggleConfig.addEventListener("click", () => {
+    const opening = !configPane.classList.contains("open");
+    if (opening) {
+      pathPane.classList.remove("open");
+      btnTogglePath.classList.remove("primary");
+    }
+    configPane.classList.toggle("open", opening);
+    btnToggleConfig.classList.toggle("primary", opening);
+  });
+  btnCloseConfig.addEventListener("click", () => {
+    configPane.classList.remove("open");
+    btnToggleConfig.classList.remove("primary");
+  });
+  btnResetParams.addEventListener("click", async () => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ reset_params: true }));
+    }
+    await loadParamsIntoForm();
+  });
+
+  // Guide Path Panel
+  const SAMPLE_GUIDE_POINTS = [
+    [0, 0, 2],
+    [160, 0, 12],
+    [320, 60, 32],
+    [420, 200, 48],
+    [320, 360, 52],
+    [140, 420, 42],
+  ];
+
+  async function refreshGuideCurve() {
+    if (state.guidePoints.length < 2) {
+      state.guideCurve = [];
+      return;
+    }
+    try {
+      const resp = await fetch("/api/path", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          points: state.guidePoints,
+          method: selPathMethod.value,
+          n_samples: 220,
+        }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.guideCurve = Array.isArray(data.curve) ? data.curve : [];
+    } catch (_) {
+      // ignore transient errors
+    }
+  }
+
+  function renderPathRows() {
+    pathRows.innerHTML = "";
+    if (state.guidePoints.length === 0) {
+      const msg = document.createElement("div");
+      msg.className = "path-empty";
+      msg.textContent = "No points yet. Click + Add Point or Sample.";
+      pathRows.appendChild(msg);
+      return;
+    }
+    state.guidePoints.forEach((pt, idx) => {
+      const row = document.createElement("div");
+      row.className = "path-row";
+      for (let axis = 0; axis < 3; axis++) {
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.step = "any";
+        inp.value = pt[axis];
+        inp.addEventListener("input", () => {
+          const v = Number(inp.value);
+          if (Number.isFinite(v)) {
+            state.guidePoints[idx][axis] = v;
+            refreshGuideCurve();
+          }
+        });
+        row.appendChild(inp);
+      }
+      const del = document.createElement("button");
+      del.type = "button";
+      del.title = "Remove point";
+      del.textContent = "×";
+      del.addEventListener("click", () => {
+        state.guidePoints.splice(idx, 1);
+        renderPathRows();
+        refreshGuideCurve();
+      });
+      row.appendChild(del);
+      pathRows.appendChild(row);
+    });
+  }
+
+  btnTogglePath.addEventListener("click", () => {
+    const opening = !pathPane.classList.contains("open");
+    if (opening) {
+      configPane.classList.remove("open");
+      btnToggleConfig.classList.remove("primary");
+    }
+    pathPane.classList.toggle("open", opening);
+    btnTogglePath.classList.toggle("primary", opening);
+  });
+  btnClosePath.addEventListener("click", () => {
+    pathPane.classList.remove("open");
+    btnTogglePath.classList.remove("primary");
+  });
+  btnAddPathPoint.addEventListener("click", () => {
+    const last = state.guidePoints[state.guidePoints.length - 1];
+    const next = last ? [last[0] + 100, last[1], last[2]] : [0, 0, 10];
+    state.guidePoints.push(next);
+    renderPathRows();
+    refreshGuideCurve();
+  });
+  btnSamplePath.addEventListener("click", () => {
+    state.guidePoints = SAMPLE_GUIDE_POINTS.map((p) => [...p]);
+    renderPathRows();
+    refreshGuideCurve();
+  });
+  btnClearPath.addEventListener("click", () => {
+    state.guidePoints = [];
+    state.guideCurve = [];
+    renderPathRows();
+  });
+  chkShowPath.addEventListener("change", () => {
+    state.showGuidePath = chkShowPath.checked;
+  });
+  selPathMethod.addEventListener("change", refreshGuideCurve);
+
+  btnSampleTrail.addEventListener("click", async () => {
+    const pts = state.trail.map((p) => p.pos);
+    if (pts.length < 2) {
+      flashButton(btnSampleTrail, "No Trail", "Sample Trail");
+      return;
+    }
+    const nPoints = Math.max(2, Math.min(50, Math.round(Number(inpSamplePoints.value) || 10)));
+    const smoothPasses = Math.max(0, Math.min(20, Math.round(Number(inpSampleSmooth.value) || 0)));
+    try {
+      const resp = await fetch("/api/path/sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          points: pts,
+          n_points: nPoints,
+          smooth_passes: smoothPasses,
+        }),
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (Array.isArray(data.points) && data.points.length >= 2) {
+        state.guidePoints = data.points;
+        renderPathRows();
+        await refreshGuideCurve();
+        flashButton(btnSampleTrail, "Sampled ✓", "Sample Trail");
+      }
+    } catch (_) {
+      flashButton(btnSampleTrail, "Failed", "Sample Trail");
+    }
+  });
+
+  function flashButton(btn, msg, orig) {
+    btn.textContent = msg;
+    setTimeout(() => { btn.textContent = orig; }, 1500);
+  }
+
+  async function saveSimState() {
+    const paramsObj = {};
+    for (const [key, inp] of Object.entries(paramInputs)) {
+      const v = Number(inp.value);
+      if (Number.isFinite(v)) paramsObj[key] = v;
+    }
+    const payload = {
+      params: paramsObj,
+      trim: {
+        elevator: trim.elevator,
+        aileron: trim.aileron,
+        rudder: trim.rudder,
+      },
+    };
+    try {
+      const resp = await fetch("/api/state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (resp.ok) flashButton(btnSaveState, "Saved ✓", "Save State");
+    } catch (_) {
+      flashButton(btnSaveState, "Save Failed", "Save State");
+    }
+  }
+
+  async function applyLoadedConfig(data, pushParamsOverWs = true, includePathAndTrail = true) {
+    if (data.params && typeof data.params === "object") {
+      for (const [key, inp] of Object.entries(paramInputs)) {
+        if (key in data.params) inp.value = data.params[key];
+      }
+      for (const [key, val] of Object.entries(data.params)) {
+        if (Number.isFinite(Number(val))) state.aircraftParams[key] = Number(val);
+      }
+      if ("wingspan" in data.params && Number.isFinite(Number(data.params.wingspan))) {
+        state.wingspan = Math.max(1e-3, Number(data.params.wingspan));
+      }
+      syncWingConfigUI();
+      if (pushParamsOverWs && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ params: data.params }));
+      }
+    }
+
+    if (includePathAndTrail && data.guide_path && typeof data.guide_path === "object") {
+      state.guidePoints = Array.isArray(data.guide_path.points)
+        ? data.guide_path.points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0])
+        : [];
+      if (data.guide_path.method === "cubic" || data.guide_path.method === "pchip") {
+        selPathMethod.value = data.guide_path.method;
+      }
+      state.showGuidePath = data.guide_path.visible !== false;
+      chkShowPath.checked = state.showGuidePath;
+      renderPathRows();
+      await refreshGuideCurve();
+    }
+
+    if (data.trim && typeof data.trim === "object") {
+      for (const key of ["elevator", "aileron", "rudder"]) {
+        const tv = Number(data.trim[key]);
+        if (Number.isFinite(tv)) {
+          trim[key] = Math.max(-100, Math.min(100, tv));
+          ctrl[key] = trim[key];
+        }
+      }
+      syncSliderUI();
+      if (pushParamsOverWs) sendControls(true);
+    }
+
+    if (includePathAndTrail && data.trail && typeof data.trail === "object") {
+      if (["distance", "time", "unlimited"].includes(data.trail.mode)) {
+        state.trailMode = data.trail.mode;
+      }
+      if (Number.isFinite(Number(data.trail.distance))) {
+        state.trailDistance = Math.max(1, Number(data.trail.distance));
+      }
+      if (Number.isFinite(Number(data.trail.time))) {
+        state.trailTime = Math.max(0.5, Number(data.trail.time));
+      }
+      syncTrailConfigUI();
+      pruneTrail();
+    }
+  }
+
+  async function loadSimState() {
+    try {
+      const resp = await fetch("/api/state");
+      if (resp.status === 404) {
+        flashButton(btnLoadState, "No Save", "Load State");
+        return;
+      }
+      if (!resp.ok) return;
+      const data = await resp.json();
+      await applyLoadedConfig(data, true, false);
+      flashButton(btnLoadState, "Loaded ✓", "Load State");
+    } catch (_) {
+      flashButton(btnLoadState, "Load Failed", "Load State");
+    }
+  }
+
+  async function refreshSessionsList(selectName = null) {
+    try {
+      const resp = await fetch("/api/sessions");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const list = Array.isArray(data.sessions) ? data.sessions : [];
+      selSession.innerHTML = "";
+      if (list.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No saved sessions";
+        selSession.appendChild(opt);
+        return;
+      }
+      if (state.lockedSession) {
+        selSession.innerHTML = "";
+        const opt = document.createElement("option");
+        opt.value = state.lockedSession;
+        opt.textContent = state.lockedSession;
+        selSession.appendChild(opt);
+        selSession.value = state.lockedSession;
+        selSession.disabled = true;
+        return;
+      }
+      for (const name of list) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        selSession.appendChild(opt);
+      }
+      if (selectName && list.includes(selectName)) {
+        selSession.value = selectName;
+      }
+    } catch (_) {
+      // ignore transient errors
+    }
+  }
+
+  btnSaveSession.addEventListener("click", () => {
+    if (state.viewOnly || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const rawName = inpSessionName ? inpSessionName.value.trim() : "";
+    if (rawName) {
+      const cleanName = rawName.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+      const existing = Array.from(selSession.options).map((o) => o.value).filter(Boolean);
+      if (cleanName && existing.includes(cleanName)) {
+        if (!window.confirm(`Session "${cleanName}" already exists. Overwrite it?`)) {
+          return;
+        }
+      }
+    }
+    ws.send(JSON.stringify({
+      save_session: true,
+      name: rawName,
+      trim: { elevator: trim.elevator, aileron: trim.aileron, rudder: trim.rudder },
+      guide_path: {
+        points: state.guidePoints,
+        method: selPathMethod.value,
+        visible: state.showGuidePath,
+      },
+    }));
+  });
+
+  if (inpSessionName) {
+    inpSessionName.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        btnSaveSession.click();
+      }
+    });
+  }
+
+  btnReplaySession.addEventListener("click", () => {
+    const name = state.lockedSession || selSession.value;
+    if (!name || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ replay_session: name }));
+  });
+
+  if (selPredSigma) {
+    selPredSigma.addEventListener("change", () => {
+      state.predSigma = Math.max(1, Math.min(3, Number(selPredSigma.value) || 2));
+      drawPredErrorChart();
+    });
+  }
+  if (chkPredTube) {
+    chkPredTube.addEventListener("change", () => { state.predShowTube = chkPredTube.checked; });
+  }
+  if (chkPredEllipsoid) {
+    chkPredEllipsoid.addEventListener("change", () => { state.predShowEllipsoid = chkPredEllipsoid.checked; });
+  }
+  if (chkPredConnector) {
+    chkPredConnector.addEventListener("change", () => { state.predShowConnector = chkPredConnector.checked; });
+  }
+  if (chkPredGhostFull) {
+    chkPredGhostFull.addEventListener("change", () => { state.predShowGhostFull = chkPredGhostFull.checked; });
+  }
+
+  async function initPredictionMode() {
+    try {
+      const resp = await fetch("/api/prediction");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.active || !data.prediction) return;
+      state.viewOnly = true;
+      state.prediction = data.prediction;
+      state.lockedSession = data.locked_session || null;
+      document.body.classList.add("prediction-mode");
+      if (predBadge) {
+        const sessTxt = state.lockedSession ? ` · ${state.lockedSession}` : "";
+        predBadge.textContent = `Prediction: ${data.file || "loaded"}${sessTxt} (View-Only)`;
+      }
+      state.trailMode = "unlimited";
+      syncTrailConfigUI();
+      if (state.lockedSession) {
+        selSession.innerHTML = "";
+        const opt = document.createElement("option");
+        opt.value = state.lockedSession;
+        opt.textContent = state.lockedSession;
+        selSession.appendChild(opt);
+        selSession.value = state.lockedSession;
+        selSession.disabled = true;
+      }
+      drawPredErrorChart();
+    } catch (_) {
+      // ignore if endpoint unavailable
+    }
+  }
+
+  btnSaveState.addEventListener("click", saveSimState);
+  btnLoadState.addEventListener("click", loadSimState);
+
+  // Keyboard flight controls (ignored when typing in number inputs or selects)
+  function isTextInput(el) {
+    return el && ((el.tagName === "INPUT" && el.type !== "range") || el.tagName === "SELECT");
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (isTextInput(e.target)) return;
+    const code = e.code;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+    if (code === "Space" && !e.repeat) {
+      btnPause.click();
+      return;
+    }
+    if (state.viewOnly) return;
+    if (code === "KeyC" && !e.repeat) {
+      centerSurfaces();
+      return;
+    }
+    if (code === "KeyX" && !e.repeat) {
+      resetSim();
+      return;
+    }
+    state.keysDown.add(code);
+  });
+  window.addEventListener("keyup", (e) => state.keysDown.delete(e.code));
+  window.addEventListener("blur", () => state.keysDown.clear());
+
+  function updateSpringyControls(dt) {
+    if (state.viewOnly || state.replaying) return;
+    const keys = state.keysDown;
+    let changed = false;
+    let hitZero = false;
+
+    const updateSurface = (key, posActive, negActive) => {
+      const prev = ctrl[key];
+      const target = trim[key];
+      let next = prev;
+      if (posActive && !negActive) {
+        next = Math.min(100, prev + CHARGE_RATE * dt);
+      } else if (negActive && !posActive) {
+        next = Math.max(-100, prev - CHARGE_RATE * dt);
+      } else if (!sliderDragging[key] && prev !== target) {
+        const step = SPRING_RATE * dt;
+        const diff = target - prev;
+        if (Math.abs(diff) <= step) {
+          next = target;
+          hitZero = true;
+        } else {
+          next = prev + Math.sign(diff) * step;
+        }
+      }
+      if (next !== prev) {
+        ctrl[key] = next;
+        changed = true;
+      }
+    };
+
+    updateSurface(
+      "elevator",
+      keys.has("KeyW") || keys.has("ArrowUp"),
+      keys.has("KeyS") || keys.has("ArrowDown")
+    );
+    updateSurface(
+      "aileron",
+      keys.has("KeyD") || keys.has("ArrowRight"),
+      keys.has("KeyA") || keys.has("ArrowLeft")
+    );
+    updateSurface("rudder", keys.has("KeyE"), keys.has("KeyQ"));
+
+    // Thrust stays where left
+    const prevT = ctrl.thrust;
+    if (keys.has("KeyR") && !keys.has("KeyF")) {
+      ctrl.thrust = Math.min(100, prevT + THRUST_RATE * dt);
+    } else if (keys.has("KeyF") && !keys.has("KeyR")) {
+      ctrl.thrust = Math.max(0, prevT - THRUST_RATE * dt);
+    }
+    if (ctrl.thrust !== prevT) changed = true;
+
+    if (changed) {
+      syncSliderUI();
+      sendControls(hitZero);
+    }
+  }
+
+  // Mouse orbit/pan/zoom
+  let draggingCam = false;
+  let lastX = 0;
+  let lastY = 0;
+  canvas.addEventListener("mousedown", (e) => {
+    draggingCam = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+  window.addEventListener("mouseup", () => { draggingCam = false; });
+  window.addEventListener("mousemove", (e) => {
+    if (!draggingCam) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (e.shiftKey && !state.followCam) {
+      const s = state.camDist * 0.002;
+      state.camTarget[0] -= (Math.sin(state.camYaw) * dx) * s;
+      state.camTarget[1] += (Math.cos(state.camYaw) * dx) * s;
+      state.camTarget[2] += dy * s;
+    } else {
+      state.camYaw -= dx * 0.007;
+      state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch + dy * 0.007));
+    }
+  });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    state.camDist = Math.max(2, Math.min(600, state.camDist * (1 + e.deltaY * 0.001)));
+  }, { passive: false });
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tubeCanvas.width = canvas.width;
+    tubeCanvas.height = canvas.height;
+    tubeCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    instCanvas.width = Math.round(INST_W * INST_SCALE * dpr);
+    instCanvas.height = Math.round(INST_H * INST_SCALE * dpr);
+    instCtx.setTransform(dpr * INST_SCALE, 0, 0, dpr * INST_SCALE, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function project(pt, camPos, fwd, right, up, w, h) {
+    const dx = pt[0] - camPos[0];
+    const dy = pt[1] - camPos[1];
+    const dz = pt[2] - camPos[2];
+    const cz = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
+    if (cz <= 0.2) return null;
+    const cx = dx * right[0] + dy * right[1] + dz * right[2];
+    const cy = dx * up[0] + dy * up[1] + dz * up[2];
+    const fov = Math.min(w, h) * 0.85;
+    return [w * 0.5 + (cx / cz) * fov, h * 0.5 - (cy / cz) * fov, cz];
+  }
+
+  function projectSegment(pA, pB, camPos, fwd, right, up, w, h, near = 0.2) {
+    const dax = pA[0] - camPos[0];
+    const day = pA[1] - camPos[1];
+    const daz = pA[2] - camPos[2];
+    let ax = dax * right[0] + day * right[1] + daz * right[2];
+    let ay = dax * up[0] + day * up[1] + daz * up[2];
+    let az = dax * fwd[0] + day * fwd[1] + daz * fwd[2];
+
+    const dbx = pB[0] - camPos[0];
+    const dby = pB[1] - camPos[1];
+    const dbz = pB[2] - camPos[2];
+    let bx = dbx * right[0] + dby * right[1] + dbz * right[2];
+    let by = dbx * up[0] + dby * up[1] + dbz * up[2];
+    let bz = dbx * fwd[0] + dby * fwd[1] + dbz * fwd[2];
+
+    if (az <= near && bz <= near) return null;
+    if (az <= near) {
+      const u = (near - az) / (bz - az);
+      ax += u * (bx - ax);
+      ay += u * (by - ay);
+      az = near;
+    } else if (bz <= near) {
+      const u = (near - bz) / (az - bz);
+      bx += u * (ax - bx);
+      by += u * (ay - by);
+      bz = near;
+    }
+
+    const fov = Math.min(w, h) * 0.85;
+    return [
+      [w * 0.5 + (ax / az) * fov, h * 0.5 - (ay / az) * fov],
+      [w * 0.5 + (bx / bz) * fov, h * 0.5 - (by / bz) * fov],
+    ];
+  }
+
+  function projectPolygon(verts, camPos, fwd, right, up, w, h, near = 0.2) {
+    const camVerts = verts.map((p) => {
+      const dx = p[0] - camPos[0];
+      const dy = p[1] - camPos[1];
+      const dz = p[2] - camPos[2];
+      return [
+        dx * right[0] + dy * right[1] + dz * right[2],
+        dx * up[0] + dy * up[1] + dz * up[2],
+        dx * fwd[0] + dy * fwd[1] + dz * fwd[2],
+      ];
+    });
+    const clipped = [];
+    for (let i = 0; i < camVerts.length; i++) {
+      const a = camVerts[i];
+      const b = camVerts[(i + 1) % camVerts.length];
+      const aIn = a[2] > near;
+      const bIn = b[2] > near;
+      if (aIn && bIn) {
+        clipped.push(b);
+      } else if (aIn && !bIn) {
+        const u = (near - a[2]) / (b[2] - a[2]);
+        clipped.push([a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]), near]);
+      } else if (!aIn && bIn) {
+        const u = (near - a[2]) / (b[2] - a[2]);
+        clipped.push([a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]), near]);
+        clipped.push(b);
+      }
+    }
+    if (clipped.length < 3) return null;
+    const fov = Math.min(w, h) * 0.85;
+    return clipped.map(([cx, cy, cz]) => [w * 0.5 + (cx / cz) * fov, h * 0.5 - (cy / cz) * fov]);
+  }
+
+  function norm3(v) {
+    const m = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / m, v[1] / m, v[2] / m];
+  }
+  function cross3(a, b) {
+    return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+  }
+  function dot3(a, b) {
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  }
+
+  function samplePredictionAt(tSim) {
+    const pred = state.prediction;
+    if (!pred || !pred.t || pred.t.length < 2) return null;
+    const ts = pred.t;
+    const n = ts.length;
+    if (tSim < ts[0] - 1e-6 || tSim > ts[n - 1] + 1e-6) return null;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ts[mid] <= tSim) lo = mid;
+      else hi = mid;
+    }
+    const denom = Math.max(1e-9, ts[hi] - ts[lo]);
+    const u = Math.max(0, Math.min(1, (tSim - ts[lo]) / denom));
+    const p0 = pred.pos[lo], p1 = pred.pos[hi];
+    const c0 = pred.cov[lo], c1 = pred.cov[hi];
+    const pos = [
+      p0[0] + u * (p1[0] - p0[0]),
+      p0[1] + u * (p1[1] - p0[1]),
+      p0[2] + u * (p1[2] - p0[2]),
+    ];
+    const cov = [
+      c0[0] + u * (c1[0] - c0[0]),
+      c0[1] + u * (c1[1] - c0[1]),
+      c0[2] + u * (c1[2] - c0[2]),
+      c0[3] + u * (c1[3] - c0[3]),
+      c0[4] + u * (c1[4] - c0[4]),
+      c0[5] + u * (c1[5] - c0[5]),
+    ];
+    let axes = null;
+    if (pred.has_attitude && pred.axes && pred.axes[lo] && pred.axes[hi]) {
+      const a0 = pred.axes[lo], a1 = pred.axes[hi];
+      const f = norm3([
+        a0[0][0] + u * (a1[0][0] - a0[0][0]),
+        a0[0][1] + u * (a1[0][1] - a0[0][1]),
+        a0[0][2] + u * (a1[0][2] - a0[0][2]),
+      ]);
+      let r = [
+        a0[1][0] + u * (a1[1][0] - a0[1][0]),
+        a0[1][1] + u * (a1[1][1] - a0[1][1]),
+        a0[1][2] + u * (a1[1][2] - a0[1][2]),
+      ];
+      const rf = dot3(r, f);
+      r = norm3([r[0] - rf * f[0], r[1] - rf * f[1], r[2] - rf * f[2]]);
+      const up = norm3(cross3(r, f));
+      axes = [f, r, up];
+    }
+    return { t: tSim, pos, cov, axes };
+  }
+
+  function mahalanobis3(err, cov6) {
+    const [a, b, c, d, e, f] = cov6; // xx, yy, zz, xy, xz, yz
+    const c00 = b * c - f * f;
+    const c01 = -(d * c - f * e);
+    const c02 = d * f - b * e;
+    const c11 = a * c - e * e;
+    const c12 = -(a * f - d * e);
+    const c22 = a * b - d * d;
+    const det = a * c00 + d * c01 + e * c02;
+    if (det <= 1e-15) {
+      const vx = Math.max(a, 1e-9), vy = Math.max(b, 1e-9), vz = Math.max(c, 1e-9);
+      return Math.sqrt((err[0] * err[0]) / vx + (err[1] * err[1]) / vy + (err[2] * err[2]) / vz);
+    }
+    const invDet = 1.0 / det;
+    const [ex, ey, ez] = err;
+    const q =
+      (ex * (c00 * ex + c01 * ey + c02 * ez) +
+       ey * (c01 * ex + c11 * ey + c12 * ez) +
+       ez * (c02 * ex + c12 * ey + c22 * ez)) * invDet;
+    return Math.sqrt(Math.max(0, q));
+  }
+
+  function jacobiEig3x3(cov6) {
+    const A = [
+      [cov6[0], cov6[3], cov6[4]],
+      [cov6[3], cov6[1], cov6[5]],
+      [cov6[4], cov6[5], cov6[2]],
+    ];
+    const V = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const pairs = [[0, 1], [0, 2], [1, 2]];
+    for (let sweep = 0; sweep < 12; sweep++) {
+      let maxOff = 0;
+      for (const [p, q] of pairs) {
+        const apq = A[p][q];
+        if (Math.abs(apq) > maxOff) maxOff = Math.abs(apq);
+        if (Math.abs(apq) < 1e-12) continue;
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau * tau)) : -1 / (-tau + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t);
+        const s = t * c;
+        const app = A[p][p], aqq = A[q][q];
+        A[p][p] = app - t * apq;
+        A[q][q] = aqq + t * apq;
+        A[p][q] = A[q][p] = 0;
+        for (let r = 0; r < 3; r++) {
+          if (r !== p && r !== q) {
+            const arp = A[r][p], arq = A[r][q];
+            A[r][p] = A[p][r] = c * arp - s * arq;
+            A[r][q] = A[q][r] = s * arp + c * arq;
+          }
+          const vrp = V[r][p], vrq = V[r][q];
+          V[r][p] = c * vrp - s * vrq;
+          V[r][q] = s * vrp + c * vrq;
+        }
+      }
+      if (maxOff < 1e-11) break;
+    }
+    return {
+      vals: [Math.max(1e-9, A[0][0]), Math.max(1e-9, A[1][1]), Math.max(1e-9, A[2][2])],
+      vecs: [
+        [V[0][0], V[1][0], V[2][0]],
+        [V[0][1], V[1][1], V[2][1]],
+        [V[0][2], V[1][2], V[2][2]],
+      ],
+    };
+  }
+
+  function covMulVec(cov6, v) {
+    return [
+      cov6[0] * v[0] + cov6[3] * v[1] + cov6[4] * v[2],
+      cov6[3] * v[0] + cov6[1] * v[1] + cov6[5] * v[2],
+      cov6[4] * v[0] + cov6[5] * v[1] + cov6[2] * v[2],
+    ];
+  }
+
+  function crossSectionEllipse2D(cov6, u, v, kSigma) {
+    const Pu = covMulVec(cov6, u);
+    const Pv = covMulVec(cov6, v);
+    const c11 = Math.max(1e-9, dot3(u, Pu));
+    const c22 = Math.max(1e-9, dot3(v, Pv));
+    const c12 = dot3(u, Pv);
+    const tr = c11 + c22;
+    const diff = c11 - c22;
+    const rad = Math.sqrt(diff * diff + 4 * c12 * c12);
+    const l1 = Math.max(1e-9, 0.5 * (tr + rad));
+    const l2 = Math.max(1e-9, 0.5 * (tr - rad));
+    const ang = 0.5 * Math.atan2(2 * c12, diff);
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const s1 = kSigma * Math.sqrt(l1);
+    const s2 = kSigma * Math.sqrt(l2);
+    return {
+      aVec: [s1 * (ca * u[0] + sa * v[0]), s1 * (ca * u[1] + sa * v[1]), s1 * (ca * u[2] + sa * v[2])],
+      bVec: [s2 * (-sa * u[0] + ca * v[0]), s2 * (-sa * u[1] + ca * v[1]), s2 * (-sa * u[2] + ca * v[2])],
+    };
+  }
+
+  function consistencyColor(mahal) {
+    if (mahal <= 1.0) return "#3ddc97";
+    if (mahal <= 3.0) return "#ffb703";
+    return "#f25f5c";
+  }
+
+  function updatePredictionMetrics(tel, predSample) {
+    const ex = predSample.pos[0] - tel.pos[0];
+    const ey = predSample.pos[1] - tel.pos[1];
+    const ez = predSample.pos[2] - tel.pos[2];
+    const err3d = Math.hypot(ex, ey, ez);
+    const errH = Math.hypot(ex, ey);
+    const errV = Math.abs(ez);
+    const mahal = mahalanobis3([ex, ey, ez], predSample.cov);
+    const sig3d = Math.sqrt(Math.max(1e-9, predSample.cov[0] + predSample.cov[1] + predSample.cov[2]));
+
+    const m = state.predMetrics;
+    m.samples += 1;
+    m.sumSq3d += err3d * err3d;
+    if (mahal <= 2.0) m.in2s += 1;
+    m.history.push({ t: tel.t, err: err3d, sig: sig3d });
+    if (m.history.length > 360) m.history.shift();
+
+    const rmse3d = Math.sqrt(m.sumSq3d / m.samples);
+    const pct2s = (100 * m.in2s) / m.samples;
+    const col = consistencyColor(mahal);
+    const label = mahal <= 1.0 ? "In 1σ" : (mahal <= 2.0 ? "In 2σ" : (mahal <= 3.0 ? "In 3σ" : "> 3σ"));
+
+    if (pErr3d) pErr3d.textContent = `${err3d.toFixed(2)} m`;
+    if (pErrHV) pErrHV.textContent = `${errH.toFixed(1)} / ${errV.toFixed(1)} m`;
+    if (pMahal) { pMahal.textContent = `${mahal.toFixed(2)} σ`; pMahal.style.color = col; }
+    if (pConsist) { pConsist.textContent = label; pConsist.style.color = col; }
+    if (pRmse3d) pRmse3d.textContent = `${rmse3d.toFixed(2)} m`;
+    if (pPct2s) pPct2s.textContent = `${pct2s.toFixed(0)}%`;
+    drawPredErrorChart();
+  }
+
+  function drawPredErrorChart() {
+    if (!predChartCanvas || !predChartCtx) return;
+    const rect = predChartCanvas.getBoundingClientRect();
+    const cw = Math.max(180, Math.round(rect.width || 308));
+    const ch = Math.max(70, Math.round(rect.height || 86));
+    const dpr = window.devicePixelRatio || 1;
+    if (predChartCanvas.width !== Math.round(cw * dpr) || predChartCanvas.height !== Math.round(ch * dpr)) {
+      predChartCanvas.width = Math.round(cw * dpr);
+      predChartCanvas.height = Math.round(ch * dpr);
+    }
+    const c = predChartCtx;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, cw, ch);
+
+    const hist = state.predMetrics.history;
+    const padL = 28, padR = 8, padT = 14, padB = 14;
+    const pw = cw - padL - padR;
+    const ph = ch - padT - padB;
+
+    c.font = "600 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "#8fa1ba";
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    c.fillText(`||e(t)|| vs ${state.predSigma}σ`, padL, 7);
+
+    if (hist.length < 2) {
+      c.textAlign = "center";
+      c.fillText("Waiting for playback...", cw * 0.5, ch * 0.56);
+      return;
+    }
+
+    const k = state.predSigma;
+    let yMax = 1.0;
+    for (const pt of hist) {
+      yMax = Math.max(yMax, pt.err, k * pt.sig);
+    }
+    yMax *= 1.12;
+
+    const toX = (i) => padL + (i / (hist.length - 1)) * pw;
+    const toY = (v) => padT + ph * (1 - Math.min(1, Math.max(0, v / yMax)));
+
+    // Gridlines
+    c.strokeStyle = "rgba(143, 161, 186, 0.16)";
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(padL, padT); c.lineTo(padL + pw, padT);
+    c.moveTo(padL, padT + ph * 0.5); c.lineTo(padL + pw, padT + ph * 0.5);
+    c.moveTo(padL, padT + ph); c.lineTo(padL + pw, padT + ph);
+    c.stroke();
+
+    c.fillStyle = "#8fa1ba";
+    c.textAlign = "right";
+    c.fillText(yMax.toFixed(1), padL - 3, padT);
+    c.fillText("0", padL - 3, padT + ph);
+
+    // Shaded k*sigma bound band
+    c.fillStyle = "rgba(232, 121, 249, 0.16)";
+    c.beginPath();
+    c.moveTo(toX(0), padT + ph);
+    for (let i = 0; i < hist.length; i++) {
+      c.lineTo(toX(i), toY(k * hist[i].sig));
+    }
+    c.lineTo(toX(hist.length - 1), padT + ph);
+    c.closePath();
+    c.fill();
+
+    // Bound outline
+    c.strokeStyle = "rgba(232, 121, 249, 0.75)";
+    c.lineWidth = 1.2;
+    c.setLineDash([3, 2]);
+    c.beginPath();
+    for (let i = 0; i < hist.length; i++) {
+      const x = toX(i), y = toY(k * hist[i].sig);
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.stroke();
+    c.setLineDash([]);
+
+    // Position error curve
+    c.strokeStyle = "#38bdf8";
+    c.lineWidth = 1.6;
+    c.beginPath();
+    for (let i = 0; i < hist.length; i++) {
+      const x = toX(i), y = toY(hist[i].err);
+      if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+    }
+    c.stroke();
+  }
+
+  function drawHorizonIndicator(c, cx, cy, r, rollDeg, pitchDeg) {
+    const rollRad = (rollDeg * Math.PI) / 180;
+    const pxPerDeg = r / 30;
+    const pitchPx = Math.max(-r * 2.5, Math.min(r * 2.5, pitchDeg * pxPerDeg));
+
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.clip();
+
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(-rollRad);
+    c.translate(0, pitchPx);
+
+    const span = r * 4;
+    const skyGrad = c.createLinearGradient(0, -span, 0, 0);
+    skyGrad.addColorStop(0, "#164a8a");
+    skyGrad.addColorStop(1, "#3a86d4");
+    c.fillStyle = skyGrad;
+    c.fillRect(-span, -span, span * 2, span);
+
+    const gndGrad = c.createLinearGradient(0, 0, 0, span);
+    gndGrad.addColorStop(0, "#7a4b25");
+    gndGrad.addColorStop(1, "#422712");
+    c.fillStyle = gndGrad;
+    c.fillRect(-span, 0, span * 2, span);
+
+    c.strokeStyle = "#ffffff";
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(-span, 0);
+    c.lineTo(span, 0);
+    c.stroke();
+
+    c.font = "600 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "rgba(255, 255, 255, 0.92)";
+    c.textBaseline = "middle";
+    for (let deg = -60; deg <= 60; deg += 5) {
+      if (deg === 0) continue;
+      const y = -deg * pxPerDeg;
+      const isMajor = deg % 10 === 0;
+      const halfW = isMajor ? 15 : 8;
+      c.strokeStyle = "rgba(255, 255, 255, 0.88)";
+      c.lineWidth = isMajor ? 1.3 : 1;
+      if (deg < 0) c.setLineDash([3, 2]);
+      c.beginPath();
+      c.moveTo(-halfW, y);
+      c.lineTo(halfW, y);
+      c.stroke();
+      c.setLineDash([]);
+      if (isMajor) {
+        const lbl = String(Math.abs(deg));
+        c.textAlign = "right";
+        c.fillText(lbl, -halfW - 3, y);
+        c.textAlign = "left";
+        c.fillText(lbl, halfW + 3, y);
+      }
+    }
+    c.restore();
+
+    // Fixed bank-angle scale at top
+    const bankMarks = [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60];
+    c.strokeStyle = "rgba(230, 237, 247, 0.8)";
+    c.lineWidth = 1.2;
+    for (const deg of bankMarks) {
+      const a = -Math.PI / 2 + (deg * Math.PI) / 180;
+      const inner = deg === 0 ? r - 7 : (Math.abs(deg) === 30 || Math.abs(deg) === 60 ? r - 6 : r - 4);
+      c.beginPath();
+      c.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      c.lineTo(cx + Math.cos(a) * (r - 1), cy + Math.sin(a) * (r - 1));
+      c.stroke();
+    }
+    // Fixed top index triangle
+    c.fillStyle = "#e6edf7";
+    c.beginPath();
+    c.moveTo(cx, cy - r + 7);
+    c.lineTo(cx - 3.5, cy - r + 1.5);
+    c.lineTo(cx + 3.5, cy - r + 1.5);
+    c.closePath();
+    c.fill();
+
+    // Rotating roll-pointer triangle
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(-rollRad);
+    c.fillStyle = "#ffb703";
+    c.beginPath();
+    c.moveTo(0, -r + 8);
+    c.lineTo(-3.5, -r + 14);
+    c.lineTo(3.5, -r + 14);
+    c.closePath();
+    c.fill();
+    c.restore();
+
+    c.restore(); // end circle clip
+
+    // Fixed aircraft reference wings + center dot
+    c.strokeStyle = "#ff6b35";
+    c.lineWidth = 2.4;
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.beginPath();
+    c.moveTo(cx - 21, cy);
+    c.lineTo(cx - 7, cy);
+    c.lineTo(cx - 7, cy + 4);
+    c.moveTo(cx + 21, cy);
+    c.lineTo(cx + 7, cy);
+    c.lineTo(cx + 7, cy + 4);
+    c.stroke();
+
+    c.fillStyle = "#ffb703";
+    c.beginPath();
+    c.arc(cx, cy, 2.6, 0, Math.PI * 2);
+    c.fill();
+
+    // Outer bezel
+    c.strokeStyle = "#3a4a63";
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.stroke();
+  }
+
+  function drawHeadingIndicator(c, cx, cy, r, yawDeg) {
+    const hdg = ((yawDeg % 360) + 360) % 360;
+
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.fillStyle = "#0f1520";
+    c.fill();
+    c.clip();
+
+    c.save();
+    c.translate(cx, cy);
+    c.rotate((-hdg * Math.PI) / 180);
+
+    for (let deg = 0; deg < 360; deg += 5) {
+      const a = -Math.PI / 2 + (deg * Math.PI) / 180;
+      const is10 = deg % 10 === 0;
+      const is30 = deg % 30 === 0;
+      const inner = is30 ? r - 9 : (is10 ? r - 7 : r - 4);
+      c.strokeStyle = is30 ? "#e6edf7" : (is10 ? "rgba(230, 237, 247, 0.7)" : "rgba(143, 161, 186, 0.45)");
+      c.lineWidth = is30 ? 1.5 : 1;
+      c.beginPath();
+      c.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+      c.lineTo(Math.cos(a) * (r - 1), Math.sin(a) * (r - 1));
+      c.stroke();
+    }
+
+    const labels = ["N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"];
+    c.font = "700 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    for (let i = 0; i < labels.length; i++) {
+      const lbl = labels[i];
+      const rad = (i * 30 * Math.PI) / 180;
+      c.save();
+      c.rotate(rad);
+      if (lbl === "N") c.fillStyle = "#f25f5c";
+      else if (lbl === "E" || lbl === "S" || lbl === "W") c.fillStyle = "#e6edf7";
+      else c.fillStyle = "#8fa1ba";
+      c.fillText(lbl, 0, -(r - 17));
+      c.restore();
+    }
+    c.restore();
+
+    c.restore(); // end circle clip
+
+    // Fixed lubber triangle at 12 o'clock
+    c.fillStyle = "#ffb703";
+    c.beginPath();
+    c.moveTo(cx, cy - r + 7);
+    c.lineTo(cx - 4, cy - r + 0.5);
+    c.lineTo(cx + 4, cy - r + 0.5);
+    c.closePath();
+    c.fill();
+
+    // Fixed miniature aircraft pointing up
+    c.fillStyle = "#ff6b35";
+    c.beginPath();
+    c.moveTo(cx, cy - 13);
+    c.lineTo(cx + 2.5, cy - 4);
+    c.lineTo(cx + 12, cy + 2);
+    c.lineTo(cx + 12, cy + 5);
+    c.lineTo(cx + 2.2, cy + 2.5);
+    c.lineTo(cx + 1.8, cy + 9);
+    c.lineTo(cx + 5.5, cy + 12);
+    c.lineTo(cx + 5.5, cy + 14);
+    c.lineTo(cx, cy + 12.2);
+    c.lineTo(cx - 5.5, cy + 14);
+    c.lineTo(cx - 5.5, cy + 12);
+    c.lineTo(cx - 1.8, cy + 9);
+    c.lineTo(cx - 2.2, cy + 2.5);
+    c.lineTo(cx - 12, cy + 5);
+    c.lineTo(cx - 12, cy + 2);
+    c.lineTo(cx - 2.5, cy - 4);
+    c.closePath();
+    c.fill();
+
+    // Outer bezel
+    c.strokeStyle = "#3a4a63";
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.stroke();
+  }
+
+  function computeStallSpeed() {
+    const p = state.aircraftParams;
+    const mass = Math.max(1e-3, Number(p.mass) || 12.0);
+    const g = Math.max(0.1, Number(p.g) || 9.81);
+    const rho = Math.max(1e-3, Number(p.rho) || 1.225);
+    const area = Math.max(1e-3, Number(p.wing_area) || 0.65);
+    const cl0 = Number(p.cl0) || 0.35;
+    const clAlpha = Number(p.cl_alpha) || 4.8;
+    const alphaStallRad = ((Number(p.alpha_stall_deg) || 18.0) * Math.PI) / 180;
+    const clMax = Math.max(0.1, cl0 + clAlpha * alphaStallRad);
+    return Math.sqrt((2 * mass * g) / (rho * area * clMax));
+  }
+
+  function drawVerticalSpeedBar(c, x, y, w, h, vSpeed) {
+    const maxVs = 10;
+    const clamped = Math.max(-maxVs, Math.min(maxVs, vSpeed));
+    const midY = y + h * 0.5;
+
+    c.save();
+    c.fillStyle = "#111722";
+    c.strokeStyle = "#3a4a63";
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.roundRect(x, y, w, h, 4);
+    c.fill();
+    c.stroke();
+
+    // Fill bar from center (0) up for climb, down for descent
+    const frac = clamped / maxVs;
+    const barH = Math.abs(frac) * (h * 0.5 - 3);
+    if (barH > 0.5) {
+      c.fillStyle = clamped >= 0 ? "#3ddc97" : "#f25f5c";
+      const fillY = clamped >= 0 ? midY - barH : midY;
+      c.fillRect(x + 3, fillY, w - 6, barH);
+    }
+
+    // Center zero line and +/-5, +/-10 ticks
+    c.strokeStyle = "#8fa1ba";
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(x - 2, midY);
+    c.lineTo(x + w + 2, midY);
+    c.stroke();
+
+    c.font = "600 8.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "#8fa1ba";
+    c.textAlign = "right";
+    c.textBaseline = "middle";
+    for (const tick of [10, 5, 0, -5, -10]) {
+      const ty = midY - (tick / maxVs) * (h * 0.5 - 3);
+      c.beginPath();
+      c.moveTo(x - 3, ty);
+      c.lineTo(x, ty);
+      c.stroke();
+      c.fillText(String(tick), x - 5, ty);
+    }
+    c.restore();
+  }
+
+  function drawAirspeedIndicator(c, cx, cy, r, airspeed, vStall) {
+    const startA = 0.75 * Math.PI;
+    const sweepA = 1.5 * Math.PI;
+    const vMax = Math.max(50, Math.ceil((vStall * 3.5) / 10) * 10);
+    const valToAngle = (v) => startA + (Math.max(0, Math.min(vMax, v)) / vMax) * sweepA;
+
+    c.save();
+    c.fillStyle = "#111722";
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.fill();
+
+    // Colored speed ranges: red (stall), amber (caution), green (normal)
+    const bands = [
+      { from: 0, to: vStall, color: "#f25f5c" },
+      { from: vStall, to: vStall * 1.25, color: "#ffb703" },
+      { from: vStall * 1.25, to: vMax, color: "#3ddc97" },
+    ];
+    c.lineWidth = 5;
+    for (const b of bands) {
+      const lo = Math.min(vMax, b.from);
+      const hi = Math.min(vMax, b.to);
+      if (hi <= lo) continue;
+      c.strokeStyle = b.color;
+      c.beginPath();
+      c.arc(cx, cy, r - 4, valToAngle(lo), valToAngle(hi));
+      c.stroke();
+    }
+
+    // Tick marks and numeric labels
+    const step = vMax <= 60 ? 10 : 20;
+    c.font = "600 8.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    for (let v = 0; v <= vMax; v += 5) {
+      const a = valToAngle(v);
+      const isMajor = v % step === 0;
+      const inner = isMajor ? r - 13 : r - 9;
+      c.strokeStyle = isMajor ? "#e6edf7" : "#8fa1ba";
+      c.lineWidth = isMajor ? 1.4 : 0.9;
+      c.beginPath();
+      c.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      c.lineTo(cx + Math.cos(a) * (r - 6), cy + Math.sin(a) * (r - 6));
+      c.stroke();
+      if (isMajor) {
+        c.fillStyle = "#e6edf7";
+        c.fillText(String(v), cx + Math.cos(a) * (r - 21), cy + Math.sin(a) * (r - 21));
+      }
+    }
+
+    // Vs stall speed label inside dial
+    c.font = "600 8.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "#ffb703";
+    c.fillText(`Vs ${vStall.toFixed(1)}`, cx, cy + 19);
+
+    // Needle
+    const na = valToAngle(airspeed);
+    c.strokeStyle = "#ff6b35";
+    c.lineWidth = 2.2;
+    c.beginPath();
+    c.moveTo(cx - Math.cos(na) * 6, cy - Math.sin(na) * 6);
+    c.lineTo(cx + Math.cos(na) * (r - 10), cy + Math.sin(na) * (r - 10));
+    c.stroke();
+
+    c.fillStyle = "#e6edf7";
+    c.beginPath();
+    c.arc(cx, cy, 3.5, 0, Math.PI * 2);
+    c.fill();
+
+    // Outer bezel
+    c.strokeStyle = "#3a4a63";
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
+  function drawInstruments(tel) {
+    instCtx.clearRect(0, 0, INST_W, INST_H);
+    const roll = tel ? tel.roll_deg : 0;
+    const pitch = tel ? tel.pitch_deg : 0;
+    const yaw = tel ? tel.yaw_deg : 0;
+    const vSpeed = tel && tel.vel ? tel.vel[2] : 0;
+    const airspeed = tel ? tel.airspeed : 0;
+    const vStall = computeStallSpeed();
+
+    drawVerticalSpeedBar(instCtx, 24, 10, 18, 102, vSpeed);
+    drawHorizonIndicator(instCtx, 112, 60, 52, roll, pitch);
+    drawHeadingIndicator(instCtx, 236, 60, 52, yaw);
+    drawAirspeedIndicator(instCtx, 360, 60, 52, airspeed, vStall);
+
+    const pInt = Math.round(pitch) || 0;
+    const rInt = Math.round(roll) || 0;
+    const hInt = ((Math.round(yaw) % 360) + 360) % 360;
+    const pStr = `${pInt >= 0 ? "+" : ""}${pInt}°`;
+    const rStr = `${rInt >= 0 ? "+" : ""}${rInt}°`;
+    const hStr = String(hInt).padStart(3, "0");
+    const vsStr = `${vSpeed >= 0 ? "+" : ""}${vSpeed.toFixed(1)}`;
+
+    instCtx.font = "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    instCtx.fillStyle = "#e6edf7";
+    instCtx.textAlign = "center";
+    instCtx.textBaseline = "middle";
+    instCtx.fillText(`VS ${vsStr}`, 28, 131);
+    instCtx.fillText(`P ${pStr}  R ${rStr}`, 112, 131);
+    instCtx.fillText(`HDG ${hStr}°`, 236, 131);
+    instCtx.fillText(`${airspeed.toFixed(1)} m/s`, 360, 131);
+  }
+
+  let lastFrameTime = performance.now();
+  function render(now) {
+    const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), 0.05);
+    lastFrameTime = now;
+    updateSpringyControls(dt);
+
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+
+    const t = state.camTarget;
+    const cp = Math.cos(state.camPitch);
+    const planeYaw = getPlaneHeadingYaw();
+    const worldCamYaw = state.followCam ? (planeYaw + state.camYaw) : state.camYaw;
+    const camPos = [
+      t[0] + state.camDist * cp * Math.cos(worldCamYaw),
+      t[1] + state.camDist * cp * Math.sin(worldCamYaw),
+      t[2] + state.camDist * Math.sin(state.camPitch),
+    ];
+    const fwd = norm3([t[0] - camPos[0], t[1] - camPos[1], t[2] - camPos[2]]);
+    let right = cross3(fwd, [0, 0, 1]);
+    if (Math.hypot(right[0], right[1], right[2]) < 1e-5) right = [1, 0, 0];
+    right = norm3(right);
+    const up = cross3(right, fwd);
+
+    // Ground grid at z=0 centered near target
+    const gridStep = 5;
+    const cx0 = Math.round(t[0] / gridStep) * gridStep;
+    const cy0 = Math.round(t[1] / gridStep) * gridStep;
+    const span = 200;
+    ctx.strokeStyle = "rgba(140, 165, 200, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let g = -span; g <= span; g += gridStep) {
+      const seg1 = projectSegment([cx0 + g, cy0 - span, 0], [cx0 + g, cy0 + span, 0], camPos, fwd, right, up, w, h);
+      if (seg1) { ctx.moveTo(seg1[0][0], seg1[0][1]); ctx.lineTo(seg1[1][0], seg1[1][1]); }
+      const seg2 = projectSegment([cx0 - span, cy0 + g, 0], [cx0 + span, cy0 + g, 0], camPos, fwd, right, up, w, h);
+      if (seg2) { ctx.moveTo(seg2[0][0], seg2[0][1]); ctx.lineTo(seg2[1][0], seg2[1][1]); }
+    }
+    ctx.stroke();
+
+    // 110m x 12m runway along X from -55m to 55m, with white markings at -50, -45, 0, 45, 50m
+    const runwayPts = projectPolygon(
+      [[-55, -6, 0], [55, -6, 0], [55, 6, 0], [-55, 6, 0]],
+      camPos, fwd, right, up, w, h
+    );
+    if (runwayPts) {
+      ctx.fillStyle = "rgba(150, 170, 195, 0.30)";
+      ctx.beginPath();
+      ctx.moveTo(runwayPts[0][0], runwayPts[0][1]);
+      for (let i = 1; i < runwayPts.length; i++) {
+        ctx.lineTo(runwayPts[i][0], runwayPts[i][1]);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const rx of [-50, -45, 0, 45, 50]) {
+      const seg = projectSegment([rx, -6, 0], [rx, 6, 0], camPos, fwd, right, up, w, h);
+      if (seg) {
+        ctx.moveTo(seg[0][0], seg[0][1]);
+        ctx.lineTo(seg[1][0], seg[1][1]);
+      }
+    }
+    ctx.stroke();
+
+    // Tri-vector coordinate system indicator at (0, 0, 0), 1m size (ENU: X East, Y North, Z Up)
+    const originAxes = [
+      { end: [1, 0, 0], color: "#f25f5c", label: "X" },
+      { end: [0, 1, 0], color: "#3ddc97", label: "Y" },
+      { end: [0, 0, 1], color: "#4a90e2", label: "Z" },
+    ];
+    ctx.lineWidth = 2.2;
+    ctx.font = "600 11px sans-serif";
+    for (const ax of originAxes) {
+      const seg = projectSegment([0, 0, 0], ax.end, camPos, fwd, right, up, w, h);
+      if (seg) {
+        ctx.strokeStyle = ax.color;
+        ctx.beginPath();
+        ctx.moveTo(seg[0][0], seg[0][1]);
+        ctx.lineTo(seg[1][0], seg[1][1]);
+        ctx.stroke();
+      }
+      const tip = project(ax.end, camPos, fwd, right, up, w, h);
+      if (tip) {
+        ctx.fillStyle = ax.color;
+        ctx.fillText(ax.label, tip[0] + 4, tip[1] - 4);
+      }
+    }
+
+    // Guide Path curve (drawn without strip, yaw ticks, or time)
+    if (state.showGuidePath && state.guideCurve.length > 1) {
+      ctx.strokeStyle = "#3ddc97";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      let gStarted = false;
+      for (let i = 0; i < state.guideCurve.length; i++) {
+        const pt = project(state.guideCurve[i], camPos, fwd, right, up, w, h);
+        if (!pt) { gStarted = false; continue; }
+        if (!gStarted) { ctx.moveTo(pt[0], pt[1]); gStarted = true; }
+        else { ctx.lineTo(pt[0], pt[1]); }
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = "#3ddc97";
+      for (let i = 0; i < state.guidePoints.length; i++) {
+        const wp = project(state.guidePoints[i], camPos, fwd, right, up, w, h);
+        if (!wp) continue;
+        ctx.beginPath();
+        ctx.arc(wp[0], wp[1], 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Ribbon strip
+    const trail = state.trail;
+    const halfW = 2.0;
+    if (trail.length > 1) {
+      ctx.fillStyle = "rgba(74, 144, 226, 0.35)";
+      for (let i = 0; i < trail.length - 1; i++) {
+        const p0 = trail[i], p1 = trail[i + 1];
+        const l0 = project([p0.pos[0] - halfW * p0.right[0], p0.pos[1] - halfW * p0.right[1], p0.pos[2] - halfW * p0.right[2]], camPos, fwd, right, up, w, h);
+        const r0 = project([p0.pos[0] + halfW * p0.right[0], p0.pos[1] + halfW * p0.right[1], p0.pos[2] + halfW * p0.right[2]], camPos, fwd, right, up, w, h);
+        const r1 = project([p1.pos[0] + halfW * p1.right[0], p1.pos[1] + halfW * p1.right[1], p1.pos[2] + halfW * p1.right[2]], camPos, fwd, right, up, w, h);
+        const l1 = project([p1.pos[0] - halfW * p1.right[0], p1.pos[1] - halfW * p1.right[1], p1.pos[2] - halfW * p1.right[2]], camPos, fwd, right, up, w, h);
+        if (l0 && r0 && r1 && l1) {
+          ctx.beginPath();
+          ctx.moveTo(l0[0], l0[1]);
+          ctx.lineTo(r0[0], r0[1]);
+          ctx.lineTo(r1[0], r1[1]);
+          ctx.lineTo(l1[0], l1[1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Thin-line yaw indicators across the strip
+      ctx.strokeStyle = "rgba(242, 95, 92, 0.8)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < trail.length; i++) {
+        const pt = trail[i];
+        if (!pt.yawTick) continue;
+        const pL = [
+          pt.pos[0] - halfW * pt.right[0],
+          pt.pos[1] - halfW * pt.right[1],
+          pt.pos[2] - halfW * pt.right[2],
+        ];
+        const pR = [
+          pt.pos[0] + halfW * pt.right[0],
+          pt.pos[1] + halfW * pt.right[1],
+          pt.pos[2] + halfW * pt.right[2],
+        ];
+        const seg = projectSegment(pL, pR, camPos, fwd, right, up, w, h);
+        if (seg) {
+          ctx.moveTo(seg[0][0], seg[0][1]);
+          ctx.lineTo(seg[1][0], seg[1][1]);
+        }
+      }
+      ctx.stroke();
+
+      // Trajectory centerline
+      ctx.strokeStyle = "#e6edf7";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < trail.length; i++) {
+        const pt = project(trail[i].pos, camPos, fwd, right, up, w, h);
+        if (!pt) { started = false; continue; }
+        if (!started) { ctx.moveTo(pt[0], pt[1]); started = true; }
+        else { ctx.lineTo(pt[0], pt[1]); }
+      }
+      ctx.stroke();
+    }
+
+    // Predicted trajectory & 3D uncertainty visualization (always active in prediction mode)
+    if (state.prediction) {
+      const kSig = state.predSigma;
+
+      // Optional faint full predicted path preview
+      if (state.predShowGhostFull && state.prediction.pos.length > 1) {
+        const allP = state.prediction.pos;
+        const step = Math.max(1, Math.floor(allP.length / 400));
+        ctx.strokeStyle = "rgba(232, 121, 249, 0.25)";
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        let gStart = false;
+        for (let i = 0; i < allP.length; i += step) {
+          const pt = project(allP[i], camPos, fwd, right, up, w, h);
+          if (!pt) { gStart = false; continue; }
+          if (!gStart) { ctx.moveTo(pt[0], pt[1]); gStart = true; }
+          else { ctx.lineTo(pt[0], pt[1]); }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const pTrail = state.predTrail;
+      if (pTrail.length > 1) {
+        // Glitch-free 2D capsule-chain uncertainty tube (composited once for uniform alpha) + periodic 3D rings
+        if (state.predShowTube) {
+          const fov = Math.min(w, h) * 0.85;
+          const projPts = new Array(pTrail.length);
+          for (let i = 0; i < pTrail.length; i++) {
+            projPts[i] = project(pTrail[i].pos, camPos, fwd, right, up, w, h);
+          }
+
+          const radiusPxAt = (idx, nx, ny) => {
+            const p = projPts[idx];
+            const sVec = [
+              nx * right[0] - ny * up[0],
+              nx * right[1] - ny * up[1],
+              nx * right[2] - ny * up[2],
+            ];
+            const wMeters = kSig * Math.sqrt(Math.max(1e-9, dot3(sVec, covMulVec(pTrail[idx].cov, sVec))));
+            return Math.min(Math.max(w, h), (wMeters / p[2]) * fov);
+          };
+
+          tubeCtx.clearRect(0, 0, w, h);
+          tubeCtx.fillStyle = "#e879f9";
+
+          for (let i = 0; i < pTrail.length - 1; i++) {
+            const p0 = projPts[i];
+            const p1 = projPts[i + 1];
+            if (!p0 || !p1) continue;
+            const dx = p1[0] - p0[0];
+            const dy = p1[1] - p0[1];
+            const len = Math.hypot(dx, dy);
+            if (len < 0.25) {
+              const r = radiusPxAt(i, 1, 0);
+              tubeCtx.beginPath();
+              tubeCtx.arc(p0[0], p0[1], r, 0, Math.PI * 2);
+              tubeCtx.fill();
+              continue;
+            }
+            const nx = -dy / len;
+            const ny = dx / len;
+            const r0 = radiusPxAt(i, nx, ny);
+            const r1 = radiusPxAt(i + 1, nx, ny);
+
+            // Convex trapezoid for this segment (cannot twist or pinch)
+            tubeCtx.beginPath();
+            tubeCtx.moveTo(p0[0] + nx * r0, p0[1] + ny * r0);
+            tubeCtx.lineTo(p0[0] - nx * r0, p0[1] - ny * r0);
+            tubeCtx.lineTo(p1[0] - nx * r1, p1[1] - ny * r1);
+            tubeCtx.lineTo(p1[0] + nx * r1, p1[1] + ny * r1);
+            tubeCtx.closePath();
+            tubeCtx.fill();
+
+            // Smooth circular joint cap at p0 (eliminates sharp-corner & GPS-jump gaps)
+            tubeCtx.beginPath();
+            tubeCtx.arc(p0[0], p0[1], r0, 0, Math.PI * 2);
+            tubeCtx.fill();
+            if (i === pTrail.length - 2) {
+              tubeCtx.beginPath();
+              tubeCtx.arc(p1[0], p1[1], r1, 0, Math.PI * 2);
+              tubeCtx.fill();
+            }
+          }
+
+          ctx.save();
+          ctx.globalAlpha = 0.16;
+          ctx.drawImage(tubeCanvas, 0, 0, w, h);
+          ctx.restore();
+
+          // Periodic wireframe cross-section ellipse rings (drawn independently, twist-free)
+          const N_SEG = 16;
+          ctx.strokeStyle = "rgba(232, 121, 249, 0.42)";
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          for (let i = 0; i < pTrail.length; i++) {
+            if (!pTrail[i].ring) continue;
+            const center = pTrail[i].pos;
+            const pPrev = pTrail[Math.max(0, i - 1)].pos;
+            const pNext = pTrail[Math.min(pTrail.length - 1, i + 1)].pos;
+            let tang = [pNext[0] - pPrev[0], pNext[1] - pPrev[1], pNext[2] - pPrev[2]];
+            tang = Math.hypot(tang[0], tang[1], tang[2]) < 1e-5 ? [1, 0, 0] : norm3(tang);
+            let uAxis = cross3(tang, [0, 0, 1]);
+            if (Math.hypot(uAxis[0], uAxis[1], uAxis[2]) < 1e-4) uAxis = cross3(tang, [1, 0, 0]);
+            uAxis = norm3(uAxis);
+            const vAxis = norm3(cross3(tang, uAxis));
+            const ell = crossSectionEllipse2D(pTrail[i].cov, uAxis, vAxis, kSig);
+            let prevPt = null;
+            let firstPt = null;
+            for (let s = 0; s <= N_SEG; s++) {
+              const ang = (s / N_SEG) * Math.PI * 2;
+              const ca = Math.cos(ang), sa = Math.sin(ang);
+              const pt3 = [
+                center[0] + ca * ell.aVec[0] + sa * ell.bVec[0],
+                center[1] + ca * ell.aVec[1] + sa * ell.bVec[1],
+                center[2] + ca * ell.aVec[2] + sa * ell.bVec[2],
+              ];
+              if (s === 0) firstPt = pt3;
+              if (prevPt) {
+                const seg = projectSegment(prevPt, s === N_SEG ? firstPt : pt3, camPos, fwd, right, up, w, h);
+                if (seg) {
+                  ctx.moveTo(seg[0][0], seg[0][1]);
+                  ctx.lineTo(seg[1][0], seg[1][1]);
+                }
+              }
+              prevPt = pt3;
+            }
+          }
+          ctx.stroke();
+        }
+
+        // Predicted trajectory centerline (always drawn)
+        ctx.strokeStyle = "#e879f9";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        let pStart = false;
+        for (let i = 0; i < pTrail.length; i++) {
+          const pt = project(pTrail[i].pos, camPos, fwd, right, up, w, h);
+          if (!pt) { pStart = false; continue; }
+          if (!pStart) { ctx.moveTo(pt[0], pt[1]); pStart = true; }
+          else { ctx.lineTo(pt[0], pt[1]); }
+        }
+        ctx.stroke();
+      }
+
+      // Live current-time 3D covariance ellipsoid, ghost marker/aircraft & error connector
+      if (state.predCurrent) {
+        const pc = state.predCurrent;
+        const pPos = pc.pos;
+
+        // Vertical altitude drop-line for predicted center
+        const pGnd = project([pPos[0], pPos[1], 0], camPos, fwd, right, up, w, h);
+        const pScr = project(pPos, camPos, fwd, right, up, w, h);
+        if (pGnd && pScr) {
+          ctx.strokeStyle = "rgba(232, 121, 249, 0.35)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(pScr[0], pScr[1]);
+          ctx.lineTo(pGnd[0], pGnd[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Live 3D covariance ellipsoid (unique symmetric square-root P^(1/2) great circles: smooth even when isotropic)
+        if (state.predShowEllipsoid) {
+          const eig = jacobiEig3x3(pc.cov);
+          const s0 = kSig * Math.sqrt(eig.vals[0]);
+          const s1 = kSig * Math.sqrt(eig.vals[1]);
+          const s2 = kSig * Math.sqrt(eig.vals[2]);
+          const [v0, v1, v2] = eig.vecs;
+          // Columns of k * P^(1/2) = V * diag(s0, s1, s2) * V^T (unique & continuous at degenerate eigenvalues)
+          const axes3d = [0, 1, 2].map((col) => [
+            s0 * v0[0] * v0[col] + s1 * v1[0] * v1[col] + s2 * v2[0] * v2[col],
+            s0 * v0[1] * v0[col] + s1 * v1[1] * v1[col] + s2 * v2[1] * v2[col],
+            s0 * v0[2] * v0[col] + s1 * v1[2] * v1[col] + s2 * v2[2] * v2[col],
+          ]);
+
+          const E_SEG = 28;
+          const planePairs = [[0, 1], [1, 2], [0, 2]];
+          for (const [ia, ib] of planePairs) {
+            const va = axes3d[ia], vb = axes3d[ib];
+            const poly2d = [];
+            let allVisible = true;
+            for (let s = 0; s < E_SEG; s++) {
+              const ang = (s / E_SEG) * Math.PI * 2;
+              const ca = Math.cos(ang), sa = Math.sin(ang);
+              const pt = project(
+                [
+                  pPos[0] + ca * va[0] + sa * vb[0],
+                  pPos[1] + ca * va[1] + sa * vb[1],
+                  pPos[2] + ca * va[2] + sa * vb[2],
+                ],
+                camPos, fwd, right, up, w, h
+              );
+              if (!pt) { allVisible = false; break; }
+              poly2d.push(pt);
+            }
+            if (allVisible && poly2d.length === E_SEG) {
+              ctx.beginPath();
+              ctx.moveTo(poly2d[0][0], poly2d[0][1]);
+              for (let s = 1; s < E_SEG; s++) ctx.lineTo(poly2d[s][0], poly2d[s][1]);
+              ctx.closePath();
+              ctx.fillStyle = "rgba(232, 121, 249, 0.10)";
+              ctx.fill();
+              ctx.strokeStyle = "rgba(240, 171, 252, 0.85)";
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+            }
+          }
+
+          // Faint principal axis crosshairs
+          ctx.strokeStyle = "rgba(240, 171, 252, 0.45)";
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          for (const v of axes3d) {
+            const seg = projectSegment(
+              [pPos[0] - v[0], pPos[1] - v[1], pPos[2] - v[2]],
+              [pPos[0] + v[0], pPos[1] + v[1], pPos[2] + v[2]],
+              camPos, fwd, right, up, w, h
+            );
+            if (seg) {
+              ctx.moveTo(seg[0][0], seg[0][1]);
+              ctx.lineTo(seg[1][0], seg[1][1]);
+            }
+          }
+          ctx.stroke();
+        }
+
+        // Predicted ghost aircraft (if attitude available) or diamond center marker
+        if (pc.axes) {
+          const [pf, pr, pu] = pc.axes;
+          const sc = state.wingspan / 1.5;
+          const localV = [
+            [0.85, 0.0, 0.0],
+            [-0.45, -0.75, 0.0],
+            [-0.45, 0.75, 0.0],
+            [-0.35, 0.0, 0.0],
+            [-0.55, 0.0, 0.34],
+          ];
+          const projV = localV.map(([lx, ly, lz]) => project(
+            [
+              pPos[0] + sc * (lx * pf[0] + ly * pr[0] + lz * pu[0]),
+              pPos[1] + sc * (lx * pf[1] + ly * pr[1] + lz * pu[1]),
+              pPos[2] + sc * (lx * pf[2] + ly * pr[2] + lz * pu[2]),
+            ],
+            camPos, fwd, right, up, w, h
+          ));
+          for (const tri of [[0, 1, 3], [0, 3, 2], [0, 3, 4]]) {
+            const pts = tri.map((i) => projV[i]);
+            if (pts.some((pt) => !pt)) continue;
+            ctx.fillStyle = "rgba(232, 121, 249, 0.35)";
+            ctx.strokeStyle = "#f0abfc";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            ctx.lineTo(pts[1][0], pts[1][1]);
+            ctx.lineTo(pts[2][0], pts[2][1]);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+        } else if (pScr) {
+          ctx.fillStyle = "#e879f9";
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(pScr[0], pScr[1] - 6);
+          ctx.lineTo(pScr[0] + 6, pScr[1]);
+          ctx.lineTo(pScr[0], pScr[1] + 6);
+          ctx.lineTo(pScr[0] - 6, pScr[1]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Color-coded live error connector between true aircraft and predicted center
+        if (state.predShowConnector && state.latest) {
+          const tPos = state.latest.pos;
+          const err = [pPos[0] - tPos[0], pPos[1] - tPos[1], pPos[2] - tPos[2]];
+          const errDist = Math.hypot(err[0], err[1], err[2]);
+          const mahal = mahalanobis3(err, pc.cov);
+          const col = consistencyColor(mahal);
+          const seg = projectSegment(tPos, pPos, camPos, fwd, right, up, w, h);
+          if (seg) {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.0;
+            ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.moveTo(seg[0][0], seg[0][1]);
+            ctx.lineTo(seg[1][0], seg[1][1]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const mx = 0.5 * (seg[0][0] + seg[1][0]);
+            const my = 0.5 * (seg[0][1] + seg[1][1]);
+            const txt = `${errDist.toFixed(1)} m`;
+            ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+            const tw = ctx.measureText(txt).width;
+            ctx.fillStyle = "rgba(14, 19, 27, 0.82)";
+            ctx.beginPath();
+            ctx.roundRect(mx - tw * 0.5 - 5, my - 10, tw + 10, 18, 4);
+            ctx.fill();
+            ctx.fillStyle = col;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(txt, mx, my - 1);
+            ctx.textAlign = "start";
+            ctx.textBaseline = "alphabetic";
+          }
+        }
+      }
+    }
+
+    // Aircraft & altitude drop-line
+    if (state.latest) {
+      const tel = state.latest;
+      const p = tel.pos;
+      const gnd = project([p[0], p[1], 0], camPos, fwd, right, up, w, h);
+      const ac = project(p, camPos, fwd, right, up, w, h);
+      if (gnd && ac) {
+        ctx.strokeStyle = "rgba(255, 107, 53, 0.45)";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ac[0], ac[1]);
+        ctx.lineTo(gnd[0], gnd[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const scale = state.wingspan / 1.5;
+      const localVerts = [
+        [0.85, 0.0, 0.0],
+        [-0.45, -0.75, 0.0],
+        [-0.45, 0.75, 0.0],
+        [-0.35, 0.0, 0.0],
+        [-0.55, 0.0, 0.34],
+      ];
+      const projVerts = localVerts.map(([lx, ly, lz]) => {
+        const wx = p[0] + scale * (lx * tel.forward[0] + ly * tel.right[0] + lz * tel.up[0]);
+        const wy = p[1] + scale * (lx * tel.forward[1] + ly * tel.right[1] + lz * tel.up[1]);
+        const wz = p[2] + scale * (lx * tel.forward[2] + ly * tel.right[2] + lz * tel.up[2]);
+        return project([wx, wy, wz], camPos, fwd, right, up, w, h);
+      });
+      const faces = [
+        { idx: [0, 1, 3], color: "#ff6b35" },
+        { idx: [0, 3, 2], color: "#ff8c5a" },
+        { idx: [0, 3, 4], color: "#e8481d" },
+      ].map((f) => {
+        const pts = f.idx.map((i) => projVerts[i]);
+        if (pts.some((pt) => !pt)) return null;
+        const depth = (pts[0][2] + pts[1][2] + pts[2][2]) / 3;
+        return { pts, depth, color: f.color };
+      }).filter(Boolean).sort((a, b) => b.depth - a.depth);
+
+      for (const f of faces) {
+        ctx.fillStyle = f.color;
+        ctx.strokeStyle = "#111";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0][0], f.pts[0][1]);
+        ctx.lineTo(f.pts[1][0], f.pts[1][1]);
+        ctx.lineTo(f.pts[2][0], f.pts[2][1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    drawInstruments(state.latest);
+    requestAnimationFrame(render);
+  }
+
+  buildConfigUI();
+  renderPathRows();
+  loadParamsIntoForm();
+  syncSliderUI();
+  (async () => {
+    await initPredictionMode();
+    await refreshSessionsList();
+    connect();
+  })();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

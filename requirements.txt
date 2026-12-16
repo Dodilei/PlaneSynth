@@ -1,0 +1,7 @@
+numpy>=1.26
+scipy>=1.11
+plotly>=5.18
+starlette>=0.36
+uvicorn[standard]>=0.27
+pytest>=8.0
+httpx>=0.27

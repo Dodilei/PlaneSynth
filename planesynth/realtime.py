@@ -1,0 +1,484 @@
+"""Real-time interactive WebSocket flight simulator server."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import fields, replace
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import threading
+import webbrowser
+
+import numpy as np
+from starlette.applications import Starlette
+from starlette.responses import HTMLResponse, JSONResponse
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+import uvicorn
+
+from .curves import interpolate_guide_path, simplify_path
+from .io import load_session, save_session
+from .models import AircraftParams, AircraftState, ControlCommand
+from .physics import FlightSimulator
+from .prediction import load_trajectory_prediction, prediction_to_payload
+
+_STATIC_HTML_PATH = Path(__file__).resolve().parent / "static" / "realtime.html"
+
+_RAD_TO_DEG_KEYS = {
+    "max_elevator_rad": "max_elevator_deg",
+    "max_aileron_rad": "max_aileron_deg",
+    "max_rudder_rad": "max_rudder_deg",
+    "alpha_stall_rad": "alpha_stall_deg",
+    "wing_incidence_rad": "wing_incidence_deg",
+}
+_DEG_TO_RAD_KEYS = {v: k for k, v in _RAD_TO_DEG_KEYS.items()}
+_POSITIVE_MIN = {
+    "mass": 1e-3,
+    "wing_area": 1e-3,
+    "wingspan": 1e-3,
+    "mean_chord": 1e-3,
+    "ix": 1e-3,
+    "iy": 1e-3,
+    "iz": 1e-3,
+    "rho": 1e-3,
+    "max_thrust": 1e-3,
+    "alpha_stall_rad": float(np.deg2rad(5.0)),
+}
+_NONNEGATIVE_KEYS = {
+    "thrust_poly_deg",
+    "thrust_vel_coef",
+    "cd_de",
+    "cd_da",
+    "cd_dr",
+    "ge_lift_gain",
+    "ge_drag_reduction",
+    "mu_rolling",
+}
+
+
+def _params_to_dict(params: AircraftParams) -> dict[str, float]:
+    """Serialize AircraftParams into JSON-friendly floats with degrees for UI angles."""
+    out: dict[str, float] = {}
+    for f in fields(AircraftParams):
+        val = float(getattr(params, f.name))
+        if f.name in _RAD_TO_DEG_KEYS:
+            out[_RAD_TO_DEG_KEYS[f.name]] = round(float(np.rad2deg(val)), 4)
+        else:
+            out[f.name] = val
+    return out
+
+
+def _apply_params_update(current: AircraftParams, updates: dict) -> AircraftParams:
+    """Return a new AircraftParams applying partial updates and physical bounds."""
+    kwargs: dict[str, float] = {}
+    valid_fields = {f.name for f in fields(AircraftParams)}
+    for key, raw_val in updates.items():
+        try:
+            num = float(raw_val)
+        except (TypeError, ValueError):
+            continue
+        if not np.isfinite(num):
+            continue
+
+        if key in _DEG_TO_RAD_KEYS:
+            target = _DEG_TO_RAD_KEYS[key]
+            val = float(np.deg2rad(num))
+        elif key in valid_fields:
+            target = key
+            val = num
+        else:
+            continue
+
+        if target in _POSITIVE_MIN:
+            val = max(val, _POSITIVE_MIN[target])
+        elif target in _NONNEGATIVE_KEYS:
+            val = max(val, 0.0)
+            if target == "ge_drag_reduction":
+                val = min(val, 1.0)
+        kwargs[target] = val
+
+    return replace(current, **kwargs) if kwargs else current
+
+
+def _record_sample(
+    sim: FlightSimulator,
+    cmd: ControlCommand,
+    rec_traj: list[dict],
+    rec_cmds: list[dict],
+) -> dict:
+    """Record current 6-DOF telemetry and control command rows, returning telemetry."""
+    tel = sim.telemetry()
+    q = sim.state.quat
+    t_val = round(float(tel["t"]), 6)
+    rec_traj.append(
+        {
+            "t": t_val,
+            "x": float(tel["pos"][0]),
+            "y": float(tel["pos"][1]),
+            "z": float(tel["pos"][2]),
+            "vx": float(tel["vel"][0]),
+            "vy": float(tel["vel"][1]),
+            "vz": float(tel["vel"][2]),
+            "roll_deg": float(tel["roll_deg"]),
+            "pitch_deg": float(tel["pitch_deg"]),
+            "yaw_deg": float(tel["yaw_deg"]),
+            "qw": float(q[0]),
+            "qx": float(q[1]),
+            "qy": float(q[2]),
+            "qz": float(q[3]),
+        }
+    )
+    rec_cmds.append(
+        {
+            "t": t_val,
+            "thrust_pct": float(cmd.thrust_pct),
+            "elevator_pct": float(cmd.elevator_pct),
+            "aileron_pct": float(cmd.aileron_pct),
+            "rudder_pct": float(cmd.rudder_pct),
+        }
+    )
+    return tel
+
+
+def create_app(
+    params: AircraftParams | None = None,
+    initial_state: AircraftState | None = None,
+    state_path: str | Path | None = None,
+    sessions_dir: str | Path | None = None,
+    prediction_path: str | Path | None = None,
+    prediction_session: str | None = None,
+) -> Starlette:
+    """Create the Starlette ASGI app serving the real-time flight simulator."""
+    sim_params = params or AircraftParams()
+    sim_init = initial_state or AircraftState.parked_on_ground(
+        pitch_deg=float(np.rad2deg(sim_params.wing_incidence_rad))
+    )
+    save_file = Path(state_path) if state_path is not None else Path(".data") / "sim_state.json"
+    sessions_root = Path(sessions_dir) if sessions_dir is not None else Path(".data") / "sessions"
+    is_parked = float(-sim_init.pos_ned[2]) <= 0.05 and float(np.linalg.norm(sim_init.vel_body)) < 1.0
+    default_cmd = ControlCommand(thrust_pct=0.0 if is_parked else 48.0)
+
+    prediction_mode = prediction_path is not None
+    pred_payload: dict | None = None
+    pred_file_name: str | None = None
+    locked_session: str | None = None
+    if prediction_mode:
+        pred_obj = load_trajectory_prediction(prediction_path)
+        pred_payload = prediction_to_payload(pred_obj)
+        pred_file_name = Path(prediction_path).name
+        if prediction_session is not None and str(prediction_session).strip():
+            locked_session = Path(str(prediction_session).strip()).name
+            locked_dir = sessions_root / locked_session
+            if not (locked_dir.is_dir() and (locked_dir / "commands.csv").exists() and (locked_dir / "config.json").exists()):
+                raise FileNotFoundError(f"Session not found: {locked_session} (in {sessions_root})")
+
+    async def _index(_request) -> HTMLResponse:
+        html = _STATIC_HTML_PATH.read_text(encoding="utf-8")
+        return HTMLResponse(html)
+
+    async def _get_params(_request) -> JSONResponse:
+        return JSONResponse(_params_to_dict(sim_params))
+
+    async def _post_path(request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"curve": []})
+        raw_pts = body.get("points", [])
+        method = "cubic" if body.get("method") == "cubic" else "pchip"
+        n_samples = int(np.clip(int(body.get("n_samples", 200)), 10, 600))
+        try:
+            curve = interpolate_guide_path(raw_pts, n_samples=n_samples, method=method)
+        except Exception:
+            return JSONResponse({"curve": []})
+        return JSONResponse({"curve": curve.tolist()})
+
+    async def _post_sample_path(request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"points": []})
+        raw_pts = body.get("points", [])
+        n_points = int(np.clip(int(body.get("n_points", 10)), 2, 100))
+        smooth_passes = int(np.clip(int(body.get("smooth_passes", 2)), 0, 50))
+        try:
+            sampled = simplify_path(raw_pts, n_points=n_points, smooth_passes=smooth_passes)
+        except Exception:
+            return JSONResponse({"points": []})
+        return JSONResponse({"points": np.round(sampled, 2).tolist()})
+
+    async def _get_state(_request) -> JSONResponse:
+        if not save_file.exists():
+            return JSONResponse({"exists": False}, status_code=404)
+        try:
+            data = json.loads(save_file.read_text(encoding="utf-8"))
+        except Exception:
+            return JSONResponse({"exists": False}, status_code=404)
+        return JSONResponse(data)
+
+    async def _post_state(request) -> JSONResponse:
+        if prediction_mode:
+            return JSONResponse({"ok": False, "error": "View-only prediction mode"}, status_code=403)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "Invalid JSON"}, status_code=400)
+        payload = {
+            "params": body.get("params", {}),
+            "guide_path": body.get("guide_path", {}),
+            "trim": body.get("trim", {}),
+        }
+        if isinstance(body.get("trail"), dict):
+            payload["trail"] = body["trail"]
+        save_file.parent.mkdir(parents=True, exist_ok=True)
+        save_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return JSONResponse({"ok": True, "path": str(save_file)})
+
+    async def _get_prediction(_request) -> JSONResponse:
+        if not prediction_mode or pred_payload is None:
+            return JSONResponse({"active": False})
+        return JSONResponse(
+            {
+                "active": True,
+                "view_only": True,
+                "file": pred_file_name,
+                "locked_session": locked_session,
+                "prediction": pred_payload,
+            }
+        )
+
+    async def _get_sessions(_request) -> JSONResponse:
+        if not sessions_root.exists():
+            return JSONResponse({"sessions": []})
+        names = sorted(
+            [
+                d.name
+                for d in sessions_root.iterdir()
+                if d.is_dir() and (d / "commands.csv").exists() and (d / "config.json").exists()
+            ],
+            reverse=True,
+        )
+        return JSONResponse({"sessions": names})
+
+    async def _ws_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        sim = FlightSimulator(params=replace(sim_params), initial_state=sim_init)
+        state: dict = {
+            "cmd": replace(default_cmd),
+            "paused": False,
+            "closed": False,
+            "replay": None,
+        }
+        rec_traj: list[dict] = []
+        rec_cmds: list[dict] = []
+
+        def _with_meta(tel: dict) -> dict:
+            cmd = state["cmd"]
+            tel["replaying"] = state["replay"] is not None
+            tel["paused"] = state["paused"]
+            tel["view_only"] = prediction_mode
+            tel["cmd"] = {
+                "thrust_pct": float(cmd.thrust_pct),
+                "elevator_pct": float(cmd.elevator_pct),
+                "aileron_pct": float(cmd.aileron_pct),
+                "rudder_pct": float(cmd.rudder_pct),
+            }
+            return tel
+
+        async def _start_replay(sess_name: str) -> None:
+            sess_dir = sessions_root / sess_name
+            if not sess_dir.is_dir():
+                await websocket.send_json({"type": "error", "message": "Session not found"})
+                return
+            loaded = load_session(sess_dir)
+            sim.params = loaded["params"]
+            sim.reset(loaded["initial_state"])
+            controls = loaded["controls"]
+            state["replay"] = {"controls": controls, "end_t": float(controls.t[-1])}
+            state["cmd"] = controls.at(sim.state.t)
+            state["paused"] = False
+            rec_traj.clear()
+            rec_cmds.clear()
+            tel = _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
+            await websocket.send_json(
+                {
+                    "type": "session_loaded",
+                    "name": sess_name,
+                    "config": loaded["config"],
+                }
+            )
+            await websocket.send_json(tel)
+
+        if prediction_mode:
+            if locked_session is not None:
+                await _start_replay(locked_session)
+            else:
+                state["paused"] = True
+                await websocket.send_json(_with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds)))
+        else:
+            await websocket.send_json(_with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds)))
+
+        async def _receiver() -> None:
+            try:
+                while True:
+                    msg = await websocket.receive_json()
+                    if prediction_mode:
+                        if msg.get("replay_session"):
+                            sess_name = Path(str(msg["replay_session"])).name
+                            if locked_session is not None and sess_name != locked_session:
+                                await websocket.send_json(
+                                    {"type": "error", "message": "Session is locked in prediction mode"}
+                                )
+                                continue
+                            await _start_replay(sess_name)
+                            continue
+                        if "paused" in msg:
+                            want_paused = bool(msg["paused"])
+                            if not want_paused and state["replay"] is None:
+                                state["paused"] = True
+                            else:
+                                state["paused"] = want_paused
+                            continue
+                        await websocket.send_json(
+                            {"type": "error", "message": "Read-only prediction mode"}
+                        )
+                        continue
+                    if msg.get("reset"):
+                        state["replay"] = None
+                        if initial_state is None:
+                            sim.reset(
+                                AircraftState.parked_on_ground(
+                                    pitch_deg=float(np.rad2deg(sim.params.wing_incidence_rad))
+                                )
+                            )
+                        else:
+                            sim.reset()
+                        state["cmd"] = replace(default_cmd)
+                        state["paused"] = False
+                        rec_traj.clear()
+                        rec_cmds.clear()
+                        await websocket.send_json(
+                            _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
+                        )
+                        continue
+                    if msg.get("save_session"):
+                        raw_name = str(msg.get("name") or "").strip()
+                        clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_")
+                        if clean_name in ("", ".", ".."):
+                            clean_name = datetime.now().strftime("session_%Y%m%d_%H%M%S")
+                        target_dir = sessions_root / clean_name
+                        overwritten = target_dir.exists()
+                        init_s = sim._initial_state
+                        cfg = {
+                            "params": _params_to_dict(sim.params),
+                            "initial_state": {
+                                "pos_ned": init_s.pos_ned.tolist(),
+                                "vel_body": init_s.vel_body.tolist(),
+                                "quat": init_s.quat.tolist(),
+                                "omega": init_s.omega.tolist(),
+                            },
+                            "trim": msg.get("trim", {}),
+                            "guide_path": msg.get("guide_path", {}),
+                        }
+                        out_dir = save_session(target_dir, rec_traj, rec_cmds, cfg)
+                        await websocket.send_json(
+                            {
+                                "type": "session_saved",
+                                "name": clean_name,
+                                "path": str(out_dir),
+                                "samples": len(rec_traj),
+                                "overwritten": overwritten,
+                            }
+                        )
+                        continue
+                    if msg.get("replay_session"):
+                        sess_name = Path(str(msg["replay_session"])).name
+                        await _start_replay(sess_name)
+                        continue
+                    if msg.get("reset_params"):
+                        sim.params = replace(sim_params)
+                        await websocket.send_json(sim.telemetry())
+                        continue
+                    if isinstance(msg.get("params"), dict):
+                        sim.params = _apply_params_update(sim.params, msg["params"])
+                        await websocket.send_json(sim.telemetry())
+                        continue
+                    if "paused" in msg:
+                        state["paused"] = bool(msg["paused"])
+                    if state["replay"] is None:
+                        cur = state["cmd"]
+                        state["cmd"] = ControlCommand(
+                            thrust_pct=float(msg.get("thrust_pct", cur.thrust_pct)),
+                            elevator_pct=float(msg.get("elevator_pct", cur.elevator_pct)),
+                            rudder_pct=float(msg.get("rudder_pct", cur.rudder_pct)),
+                            aileron_pct=float(msg.get("aileron_pct", cur.aileron_pct)),
+                        ).clamped()
+            except (WebSocketDisconnect, Exception):
+                state["closed"] = True
+
+        recv_task = asyncio.create_task(_receiver())
+        try:
+            substep_dt = 0.01667
+            while not state["closed"]:
+                await asyncio.sleep(1.0 / 30.0)
+                if state["closed"]:
+                    break
+                if not state["paused"]:
+                    if state["replay"] is not None:
+                        state["cmd"] = state["replay"]["controls"].at(sim.state.t)
+                    sim.step(state["cmd"], dt=substep_dt)
+                    sim.step(state["cmd"], dt=substep_dt)
+                    tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
+                    if state["replay"] is not None and sim.state.t >= state["replay"]["end_t"]:
+                        state["replay"] = None
+                        state["paused"] = True
+                else:
+                    tel = sim.telemetry()
+                await websocket.send_json(_with_meta(tel))
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            state["closed"] = True
+            recv_task.cancel()
+
+    return Starlette(
+        routes=[
+            Route("/", _index),
+            Route("/api/params", _get_params),
+            Route("/api/path", _post_path, methods=["POST"]),
+            Route("/api/path/sample", _post_sample_path, methods=["POST"]),
+            Route("/api/state", _get_state, methods=["GET"]),
+            Route("/api/state", _post_state, methods=["POST"]),
+            Route("/api/sessions", _get_sessions, methods=["GET"]),
+            Route("/api/prediction", _get_prediction, methods=["GET"]),
+            WebSocketRoute("/ws", _ws_endpoint),
+        ]
+    )
+
+
+def launch_realtime_viewer(
+    params: AircraftParams | None = None,
+    initial_state: AircraftState | None = None,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+    state_path: str | Path | None = None,
+    sessions_dir: str | Path | None = None,
+    prediction_path: str | Path | None = None,
+    prediction_session: str | None = None,
+) -> None:
+    """Start the Uvicorn server and optionally open the real-time simulator in a browser."""
+    app = create_app(
+        params=params,
+        initial_state=initial_state,
+        state_path=state_path,
+        sessions_dir=sessions_dir,
+        prediction_path=prediction_path,
+        prediction_session=prediction_session,
+    )
+    url = f"http://{host}:{port}"
+    if open_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=host, port=port, log_level="warning")
