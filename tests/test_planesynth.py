@@ -1043,3 +1043,206 @@ def test_time_scale_physics_and_prediction_determinism(tmp_path) -> None:
         assert np.isclose(m_cur["rmse_3d"], m_ref["rmse_3d"], atol=1e-12)
         assert np.isclose(m_cur["pct_within_2sigma"], m_ref["pct_within_2sigma"], atol=1e-12)
 
+
+def test_physics_vertical_pitch_no_singularity() -> None:
+    def _check_vertical_sweep(pitch_rate_rad_s: float, target_sign: float) -> None:
+        sim = FlightSimulator(
+            AircraftParams(),
+            AircraftState.from_cruise(altitude=120.0, speed=35.0, heading_deg=90.0, pitch_deg=0.0),
+        )
+        # Pitch steadily through +90 deg or -90 deg via quaternion integration
+        dt = 0.01
+        prev_fwd = np.asarray(sim.telemetry()["forward"], dtype=float)
+        prev_right = np.asarray(sim.telemetry()["right"], dtype=float)
+        prev_up = np.asarray(sim.telemetry()["up"], dtype=float)
+        reached_vertical = False
+        overshot_vertical = False
+
+        for _ in range(250):
+            sim.state.omega = np.array([0.0, pitch_rate_rad_s, 0.0], dtype=float)
+            sim.step(ControlCommand(thrust_pct=60.0), dt=dt)
+            tel = sim.telemetry()
+            fwd = np.asarray(tel["forward"], dtype=float)
+            right = np.asarray(tel["right"], dtype=float)
+            up = np.asarray(tel["up"], dtype=float)
+
+            for vec in (fwd, right, up):
+                assert np.all(np.isfinite(vec))
+                assert np.isclose(np.linalg.norm(vec), 1.0, atol=1e-6)
+            assert np.isclose(np.dot(fwd, right), 0.0, atol=1e-6)
+            assert np.isclose(np.dot(fwd, up), 0.0, atol=1e-6)
+            assert np.isclose(np.dot(right, up), 0.0, atol=1e-6)
+
+            assert np.linalg.norm(fwd - prev_fwd) < 0.08
+            assert np.linalg.norm(right - prev_right) < 0.08
+            assert np.linalg.norm(up - prev_up) < 0.08
+
+            if target_sign * fwd[2] > 0.99:
+                reached_vertical = True
+            if reached_vertical and fwd[0] < -0.1:
+                overshot_vertical = True
+
+            prev_fwd, prev_right, prev_up = fwd, right, up
+
+        assert reached_vertical
+        assert overshot_vertical
+
+    _check_vertical_sweep(pitch_rate_rad_s=1.2, target_sign=1.0)
+    _check_vertical_sweep(pitch_rate_rad_s=-1.2, target_sign=-1.0)
+
+
+def test_follow_camera_vertical_continuity() -> None:
+    import shutil
+    import subprocess
+
+    app = create_app()
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "stepFollowYaw" in html
+    assert "updateFollowHeadingYaw" in html
+
+    node = shutil.which("node")
+    assert node is not None, "node is required to run JS follow camera continuity tests"
+
+    start = html.index("  function wrapAnglePi(")
+    end = html.index("  function updateFollowHeadingYaw(")
+    snippet = html[start:end]
+
+    js_harness = snippet + r"""
+const dt = 1 / 60;
+const MAX_YAW_RATE = 2.4;
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+function runSequence(seq) {
+  let yaw = null;
+  let turnDir = 1;
+  const out = [];
+  for (const s of seq) {
+    const r = stepFollowYaw(yaw, turnDir, s.forward, s.right, s.dt ?? dt);
+    yaw = r.yaw;
+    turnDir = r.turnDir;
+    out.push({ yaw, turnDir });
+  }
+  return out;
+}
+
+function pitchForward(pitchDeg, fy = 0) {
+  const rad = pitchDeg * Math.PI / 180;
+  return [Math.cos(rad), fy, Math.sin(rad)];
+}
+
+// 1. Vertical up overshoot & return (0 -> 95 -> 85 -> 0) with ±1e-4 lateral perturbation
+{
+  const pitches = [];
+  for (let p = 0; p <= 95; p += 1) pitches.push(p);
+  for (let p = 94; p >= 85; p -= 1) pitches.push(p);
+  for (let p = 86; p <= 95; p += 1) pitches.push(p);
+  for (let p = 94; p >= 0; p -= 1) pitches.push(p);
+  const seq = pitches.map((p, i) => ({
+    forward: pitchForward(p, (i % 2 === 0 ? 1e-4 : -1e-4)),
+    right: [0, -1, 0],
+  }));
+  const res = runSequence(seq);
+  let maxStep = 0;
+  let maxExcursion = 0;
+  for (let i = 0; i < res.length; i++) {
+    maxExcursion = Math.max(maxExcursion, Math.abs(wrapAnglePi(res[i].yaw)));
+    if (i > 0) {
+      maxStep = Math.max(maxStep, Math.abs(wrapAnglePi(res[i].yaw - res[i - 1].yaw)));
+    }
+  }
+  assert(maxStep < 0.05, `vertical up maxStep too large: ${maxStep}`);
+  assert(maxExcursion < 0.05, `vertical up maxExcursion too large: ${maxExcursion}`);
+}
+
+// 2. Vertical down overshoot & return (0 -> -95 -> -85 -> 0) with ±1e-4 lateral perturbation
+{
+  const pitches = [];
+  for (let p = 0; p >= -95; p -= 1) pitches.push(p);
+  for (let p = -94; p <= -85; p += 1) pitches.push(p);
+  for (let p = -86; p >= -95; p -= 1) pitches.push(p);
+  for (let p = -94; p <= 0; p += 1) pitches.push(p);
+  const seq = pitches.map((p, i) => ({
+    forward: pitchForward(p, (i % 2 === 0 ? 1e-4 : -1e-4)),
+    right: [0, -1, 0],
+  }));
+  const res = runSequence(seq);
+  let maxStep = 0;
+  let maxExcursion = 0;
+  for (let i = 0; i < res.length; i++) {
+    maxExcursion = Math.max(maxExcursion, Math.abs(wrapAnglePi(res[i].yaw)));
+    if (i > 0) {
+      maxStep = Math.max(maxStep, Math.abs(wrapAnglePi(res[i].yaw - res[i - 1].yaw)));
+    }
+  }
+  assert(maxStep < 0.05, `vertical down maxStep too large: ${maxStep}`);
+  assert(maxExcursion < 0.05, `vertical down maxExcursion too large: ${maxExcursion}`);
+}
+
+// 3. 180-deg heading reversal through vertical (Split-S / Immelmann) with exact fy = 0
+{
+  const seq = [];
+  for (let p = 0; p <= 180; p += 1.5) {
+    seq.push({ forward: pitchForward(p, 0), right: [0, -1, 0] });
+  }
+  for (let i = 0; i < 180; i++) {
+    seq.push({ forward: pitchForward(180, 0), right: [0, -1, 0] });
+  }
+  const res = runSequence(seq);
+  let sign = 0;
+  for (let i = 1; i < res.length; i++) {
+    const d = wrapAnglePi(res[i].yaw - res[i - 1].yaw);
+    assert(Math.abs(d) <= MAX_YAW_RATE * dt + 1e-6, `reversal step exceeded cap: ${d}`);
+    if (Math.abs(d) > 1e-6) {
+      const s = d > 0 ? 1 : -1;
+      if (sign === 0) sign = s;
+      else assert(s === sign, `reversal jittered direction at step ${i}: ${d}`);
+    }
+  }
+  const finalErr = Math.abs(wrapAnglePi(res[res.length - 1].yaw - Math.PI));
+  assert(finalErr < 0.05, `reversal did not converge to PI: err=${finalErr}`);
+}
+
+// 4. Normal level 360-deg turn
+{
+  const seq = [];
+  for (let i = 0; i <= 240; i++) {
+    const ang = (i / 240) * Math.PI * 2;
+    seq.push({ forward: [Math.cos(ang), Math.sin(ang), 0], right: [Math.sin(ang), -Math.cos(ang), 0] });
+  }
+  for (let i = 0; i < 60; i++) {
+    seq.push({ forward: [1, 0, 0], right: [0, -1, 0] });
+  }
+  const res = runSequence(seq);
+  for (let i = 1; i < res.length; i++) {
+    const d = Math.abs(wrapAnglePi(res[i].yaw - res[i - 1].yaw));
+    assert(d <= MAX_YAW_RATE * dt + 1e-6, `turn step too large at ${i}: ${d}`);
+  }
+  const finalErr = Math.abs(wrapAnglePi(res[res.length - 1].yaw));
+  assert(finalErr < 0.05, `turn did not converge to final heading: err=${finalErr}`);
+}
+
+// 5. Paused (dt = 0): initializes on first sample and holds strictly constant thereafter
+{
+  const seq = [
+    { forward: [0, 1, 0], right: [1, 0, 0], dt: 0 },
+    { forward: [1, 0, 0], right: [0, -1, 0], dt: 0 },
+    { forward: [-1, 0, 0], right: [0, 1, 0], dt: 0 },
+  ];
+  const res = runSequence(seq);
+  const initExpected = Math.PI / 2;
+  assert(Math.abs(wrapAnglePi(res[0].yaw - initExpected)) < 1e-9, `paused init wrong: ${res[0].yaw}`);
+  assert(res[1].yaw === res[0].yaw && res[2].yaw === res[0].yaw, "paused yaw drifted");
+}
+
+console.log("OK");
+"""
+    proc = subprocess.run([node, "-e", js_harness], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "OK" in proc.stdout
+

@@ -894,6 +894,8 @@
       history: [],
     },
     followCam: true,
+    followYaw: null,
+    followYawTurnDir: 1,
     camYaw: Math.PI - 0.35,
     camPitch: 0.35,
     camDist: 42,
@@ -1224,6 +1226,8 @@
         state.trail = [];
         state.trailArcLen = 0;
         state.distSinceYawTick = 0;
+        state.followYaw = null;
+        state.followYawTurnDir = 1;
         resetPredictionVisuals();
         wasAirborne = false;
         prevTel = null;
@@ -1280,6 +1284,8 @@
         state.trail = [];
         state.trailArcLen = 0;
         state.distSinceYawTick = 0;
+        state.followYaw = null;
+        state.followYawTurnDir = 1;
         resetPredictionVisuals();
       }
       let lastPredMetric = null;
@@ -1349,6 +1355,8 @@
     state.trail = [];
     state.trailArcLen = 0;
     state.distSinceYawTick = 0;
+    state.followYaw = null;
+    state.followYawTurnDir = 1;
     wasAirborne = false;
     prevTel = null;
     lastLandingSimT = null;
@@ -1396,11 +1404,72 @@
     state.predArcLen = 0;
     state.predDistSinceRing = 0;
   });
-  function getPlaneHeadingYaw() {
-    if (state.latest && state.latest.forward) {
-      return Math.atan2(state.latest.forward[1], state.latest.forward[0]);
+  function wrapAnglePi(a) {
+    let x = a;
+    while (x > Math.PI) x -= 2 * Math.PI;
+    while (x < -Math.PI) x += 2 * Math.PI;
+    return x;
+  }
+
+  function stepFollowYaw(prevYaw, turnDir, forward, right, dt) {
+    const H_MIN = 0.20;
+    const H_MAX = 0.55;
+    const FOLLOW_GAIN = 14.0;
+    const MAX_YAW_RATE = 2.4;
+
+    const fx = forward[0];
+    const fy = forward[1];
+    const horiz = Math.hypot(fx, fy);
+    let nextTurnDir = turnDir || 1;
+
+    if (prevYaw === null || !Number.isFinite(prevYaw)) {
+      let initYaw = 0;
+      if (horiz > 1e-4) {
+        initYaw = Math.atan2(fy, fx);
+      } else if (right && Math.hypot(right[0], right[1]) > 1e-4) {
+        initYaw = Math.atan2(right[0], -right[1]);
+      }
+      return { yaw: initYaw, turnDir: nextTurnDir };
     }
-    return 0;
+
+    if (dt <= 0) {
+      return { yaw: prevYaw, turnDir: nextTurnDir };
+    }
+
+    const u = Math.max(0, Math.min(1, (horiz - H_MIN) / (H_MAX - H_MIN)));
+    const w = u * u * (3 - 2 * u);
+    if (w <= 0) {
+      return { yaw: prevYaw, turnDir: nextTurnDir };
+    }
+
+    const targetYaw = Math.atan2(fy, fx);
+    let diff = wrapAnglePi(targetYaw - prevYaw);
+
+    if (Math.abs(diff) > Math.PI - 0.15) {
+      diff = nextTurnDir * Math.abs(diff);
+    } else if (Math.abs(diff) > 0.05) {
+      nextTurnDir = diff >= 0 ? 1 : -1;
+    }
+
+    const alpha = 1 - Math.exp(-FOLLOW_GAIN * w * dt);
+    const maxStep = MAX_YAW_RATE * w * dt;
+    const delta = Math.max(-maxStep, Math.min(maxStep, diff * alpha));
+    return { yaw: wrapAnglePi(prevYaw + delta), turnDir: nextTurnDir };
+  }
+
+  function updateFollowHeadingYaw(tel, dt) {
+    if (!tel || !tel.forward) return state.followYaw ?? 0;
+    const res = stepFollowYaw(state.followYaw, state.followYawTurnDir, tel.forward, tel.right, dt);
+    state.followYaw = res.yaw;
+    state.followYawTurnDir = res.turnDir;
+    return state.followYaw;
+  }
+
+  function getPlaneHeadingYaw() {
+    if (state.followYaw === null && state.latest && state.latest.forward) {
+      updateFollowHeadingYaw(state.latest, 0);
+    }
+    return state.followYaw ?? 0;
   }
 
   btnCamera.addEventListener("click", () => {
@@ -2987,6 +3056,8 @@
 
     const t = state.camTarget;
     const cp = Math.cos(state.camPitch);
+    const followDt = state.paused ? 0 : dt * state.timeScale;
+    updateFollowHeadingYaw(state.latest, followDt);
     const planeYaw = getPlaneHeadingYaw();
     const worldCamYaw = state.followCam ? (planeYaw + state.camYaw) : state.camYaw;
     const camPos = [
