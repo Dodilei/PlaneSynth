@@ -118,6 +118,8 @@
     .badge.ok { color: var(--green); border-color: rgba(61, 220, 151, 0.4); }
     .badge.err { color: var(--red); border-color: rgba(242, 95, 92, 0.4); }
     .badge.pred { color: #f0abfc; border-color: rgba(232, 121, 249, 0.5); }
+    .badge.speed { color: #ffb703; border-color: rgba(255, 183, 3, 0.45); font-variant-numeric: tabular-nums; }
+    .badge.speed.slow { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); }
 
     .pred-only { display: none; }
     body.prediction-mode .pred-only { display: block; }
@@ -380,6 +382,25 @@
       grid-template-columns: 1fr 1fr;
       gap: 6px;
     }
+    .speed-bar {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+    }
+    .speed-btn {
+      padding: 5px 0;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .speed-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .speed-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
     .session-controls {
       display: flex;
       flex-direction: column;
@@ -514,6 +535,7 @@
     <div class="hud-overlay">
       <div id="statusBadge" class="badge">Connecting...</div>
       <div id="predBadge" class="badge pred pred-only">Prediction Mode (View-Only)</div>
+      <div id="speedBadge" class="badge speed" style="display:none;">Speed: 1×</div>
       <div id="camBadge" class="badge">Camera: Follow (Drag to Orbit, Scroll to Zoom)</div>
     </div>
     <div class="hud-bottom-left">
@@ -668,6 +690,18 @@
     </div>
 
     <div>
+      <div class="section-title">Simulation Speed</div>
+      <div class="speed-bar" role="group" aria-label="Simulation speed">
+        <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
+        <button type="button" class="speed-btn" data-speed="0.5">0.5×</button>
+        <button type="button" class="speed-btn active" data-speed="1">1×</button>
+        <button type="button" class="speed-btn" data-speed="2">2×</button>
+        <button type="button" class="speed-btn" data-speed="4">4×</button>
+        <button type="button" class="speed-btn" data-speed="8">8×</button>
+      </div>
+    </div>
+
+    <div>
       <div class="section-title">Trajectory Strip</div>
       <div class="param-grid">
         <div class="param-field">
@@ -719,13 +753,15 @@
         <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Elevator (spring)<br />
         <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Ailerons (spring)<br />
         <kbd>Q</kbd>/<kbd>E</kbd> Rudder (spring) &nbsp;·&nbsp; <kbd>R</kbd>/<kbd>F</kbd> Thrust<br />
-        <kbd>C</kbd> Center &nbsp;·&nbsp; <kbd>Space</kbd> Pause &nbsp;·&nbsp; <kbd>X</kbd> Reset
+        <kbd>C</kbd> Center &nbsp;·&nbsp; <kbd>Space</kbd> Pause &nbsp;·&nbsp; <kbd>X</kbd> Reset<br />
+        <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×
       </div>
     </div>
     <div class="pred-only">
       <div class="section-title">Playback Controls</div>
       <div class="keys">
-        <kbd>Space</kbd> Play / Pause &nbsp;·&nbsp; Drag to Orbit &nbsp;·&nbsp; Scroll to Zoom
+        <kbd>Space</kbd> Play / Pause &nbsp;·&nbsp; <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×<br />
+        Drag to Orbit &nbsp;·&nbsp; Scroll to Zoom
       </div>
     </div>
   </aside>
@@ -774,6 +810,9 @@
   const btnSaveState = document.getElementById("btnSaveState");
   const btnLoadState = document.getElementById("btnLoadState");
   const btnCamera = document.getElementById("btnCamera");
+  const speedBadge = document.getElementById("speedBadge");
+  const speedBtns = Array.from(document.querySelectorAll(".speed-btn"));
+  const SPEED_PRESETS = [0.25, 0.5, 1, 2, 4, 8];
   const inpSessionName = document.getElementById("inpSessionName");
   const btnSaveSession = document.getElementById("btnSaveSession");
   const selSession = document.getElementById("selSession");
@@ -836,6 +875,7 @@
     paused: false,
     replaying: false,
     viewOnly: false,
+    timeScale: 1,
     lockedSession: null,
     prediction: null,
     predSigma: 2,
@@ -944,6 +984,195 @@
 
   let ws = null;
   let lastSendMs = 0;
+  let pendingTimeScale = null;
+  let pendingTimeScaleUntil = 0;
+
+  function isSpeedControlDisabled() {
+    return state.viewOnly && !state.replaying;
+  }
+
+  function syncTimeScaleUI() {
+    const disabled = isSpeedControlDisabled();
+    for (const btn of speedBtns) {
+      const s = Number(btn.dataset.speed);
+      btn.classList.toggle("active", Math.abs(s - state.timeScale) < 1e-6);
+      btn.disabled = disabled;
+    }
+    if (speedBadge) {
+      if (Math.abs(state.timeScale - 1) < 1e-6) {
+        speedBadge.style.display = "none";
+      } else {
+        speedBadge.style.display = "inline-flex";
+        speedBadge.textContent = `Speed: ${state.timeScale}×`;
+        speedBadge.classList.toggle("slow", state.timeScale < 1);
+      }
+    }
+  }
+
+  function setTimeScale(val) {
+    if (isSpeedControlDisabled()) return;
+    if (!Number.isFinite(val) || val <= 0) return;
+    const clamped = Math.max(0.25, Math.min(8, val));
+    state.timeScale = clamped;
+    pendingTimeScale = clamped;
+    pendingTimeScaleUntil = performance.now() + 300;
+    syncTimeScaleUI();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ time_scale: clamped }));
+    }
+  }
+
+  function stepTimeScale(dir) {
+    if (isSpeedControlDisabled()) return;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < SPEED_PRESETS.length; i++) {
+      const d = Math.abs(SPEED_PRESETS[i] - state.timeScale);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    const nextIdx = Math.max(0, Math.min(SPEED_PRESETS.length - 1, bestIdx + dir));
+    setTimeScale(SPEED_PRESETS[nextIdx]);
+  }
+
+  for (const btn of speedBtns) {
+    btn.addEventListener("click", () => setTimeScale(Number(btn.dataset.speed)));
+  }
+
+  function processTelemetrySample(sample, isFinal) {
+    let predMetric = null;
+    if (state.prediction) {
+      const predSample = samplePredictionAt(sample.t);
+      if (isFinal) state.predCurrent = predSample;
+      if (predSample && !resetPending) {
+        const prevP = state.predTrail[state.predTrail.length - 1];
+        const dsP = prevP
+          ? Math.hypot(
+              predSample.pos[0] - prevP.pos[0],
+              predSample.pos[1] - prevP.pos[1],
+              predSample.pos[2] - prevP.pos[2]
+            )
+          : 0;
+        if (!prevP || dsP >= 0.25 || (sample.t - prevP.t) >= 0.25) {
+          state.predArcLen += dsP;
+          state.predDistSinceRing += dsP;
+          let ring = !prevP;
+          if (state.predDistSinceRing >= 5.0) {
+            ring = true;
+            state.predDistSinceRing = 0;
+          }
+          state.predTrail.push({
+            pos: predSample.pos,
+            cov: predSample.cov,
+            t: sample.t,
+            s: state.predArcLen,
+            ring,
+          });
+        }
+        if (!prevTel || sample.t > prevTel.t + 1e-6) {
+          predMetric = recordPredictionMetric(sample, predSample);
+        }
+      }
+    }
+    if (!resetPending) {
+      const prev = state.trail[state.trail.length - 1];
+      const ds = prev
+        ? Math.hypot(sample.pos[0] - prev.pos[0], sample.pos[1] - prev.pos[1], sample.pos[2] - prev.pos[2])
+        : 0;
+      if (!prev || ds >= 0.25) {
+        let yawTick = !prev;
+        if (prev) {
+          let dyaw = sample.yaw_deg - prev.yaw_deg;
+          while (dyaw > 180) dyaw -= 360;
+          while (dyaw < -180) dyaw += 360;
+          const dt = Math.max(1e-3, sample.t - prev.t);
+          const yawRate = Math.abs(dyaw) / dt;
+          const spacing = Math.max(0.25, Math.min(5.0, 5.0 / (1.0 + yawRate / 8.0)));
+          state.distSinceYawTick += ds;
+          if (state.distSinceYawTick >= spacing) {
+            yawTick = true;
+            state.distSinceYawTick = 0;
+          }
+        } else {
+          state.trailArcLen = 0;
+          state.distSinceYawTick = 0;
+        }
+        state.trailArcLen += ds;
+        state.trail.push({
+          pos: sample.pos,
+          right: sample.right,
+          yaw_deg: sample.yaw_deg,
+          t: sample.t,
+          s: state.trailArcLen,
+          yawTick,
+        });
+        pruneTrail();
+      }
+    }
+    if (sample.t === 0) {
+      wasAirborne = false;
+      prevTel = null;
+      lastLandingSimT = null;
+      landingExpiresAtSimT = null;
+      landingBadge.style.display = "none";
+    } else {
+      if (sample.altitude > 0.25) {
+        wasAirborne = true;
+      } else if (wasAirborne && sample.altitude <= 0.05) {
+        wasAirborne = false;
+        if (lastLandingSimT === null || (sample.t - lastLandingSimT) >= 5.0) {
+          lastLandingSimT = sample.t;
+          landingExpiresAtSimT = sample.t + 30.0;
+          const vVert = (Math.abs(sample.vel[2]) < 1e-3 && prevTel) ? prevTel.vel[2] : sample.vel[2];
+          const vHoriz = Math.hypot(sample.vel[0], sample.vel[1]);
+          const pitchDeg = sample.pitch_deg;
+          let html =
+            `<span><span class="landing-lbl">Vh</span>${vHoriz.toFixed(1)} m/s</span>` +
+            `<span><span class="landing-lbl">Vv</span>${vVert.toFixed(1)} m/s</span>` +
+            `<span><span class="landing-lbl">Pitch</span>${pitchDeg.toFixed(1)}°</span>`;
+          const lx = sample.pos[0];
+          const ly = sample.pos[1];
+          if (lx >= -50 && lx <= 50 && ly >= -6 && ly <= 6) {
+            const clDist = Math.abs(ly);
+            const d90 = ((sample.yaw_deg - 90 + 540) % 360) - 180;
+            const d270 = ((sample.yaw_deg - 270 + 540) % 360) - 180;
+            const skew = Math.abs(d90) <= Math.abs(d270) ? d90 : d270;
+            const skewStr = `${skew > 0 ? "+" : ""}${skew.toFixed(1)}°`;
+            html +=
+              `<span class="landing-sep"></span>` +
+              `<span><span class="landing-lbl">CL Dist</span>${clDist.toFixed(2)} m</span>` +
+              `<span><span class="landing-lbl">Skew</span>${skewStr}</span>`;
+          }
+          landingBadge.innerHTML = html;
+          landingBadge.style.display = "inline-flex";
+        }
+      }
+      if (landingExpiresAtSimT !== null && sample.t > landingExpiresAtSimT) {
+        landingBadge.style.display = "none";
+        landingExpiresAtSimT = null;
+      }
+    }
+    if (isFinal) {
+      state.latest = sample;
+      if (state.followCam) {
+        state.camTarget = [sample.pos[0], sample.pos[1], sample.pos[2]];
+      }
+      elTime.textContent = `${sample.t.toFixed(1)} s`;
+      elSpeed.textContent = `${sample.airspeed.toFixed(1)} m/s`;
+      elAlt.textContent = `${sample.altitude.toFixed(1)} m`;
+      elYaw.textContent = `${sample.yaw_deg.toFixed(1)}°`;
+      elRoll.textContent = `${sample.roll_deg.toFixed(1)}°`;
+      elPitch.textContent = `${sample.pitch_deg.toFixed(1)}°`;
+      elAlpha.textContent = `${sample.alpha_deg.toFixed(1)}°`;
+      elBeta.textContent = `${sample.beta_deg.toFixed(1)}°`;
+      coordBadge.textContent = `X: ${sample.pos[0].toFixed(1)} m \u00a0 Y: ${sample.pos[1].toFixed(1)} m \u00a0 Z: ${sample.pos[2].toFixed(1)} m`;
+    }
+    prevTel = sample;
+    return predMetric;
+  }
+
   function sendControls(force = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
@@ -969,6 +1198,8 @@
       statusBadge.textContent = "Connected";
       statusBadge.className = "badge ok";
       initializedFromTel = false;
+      pendingTimeScale = null;
+      pendingTimeScaleUntil = 0;
     };
     ws.onclose = () => {
       statusBadge.textContent = "Disconnected (retrying...)";
@@ -986,7 +1217,10 @@
       if (msg.type === "session_loaded") {
         state.paused = false;
         state.replaying = true;
+        state.timeScale = 1;
+        pendingTimeScale = null;
         btnPause.textContent = "Pause";
+        syncTimeScaleUI();
         state.trail = [];
         state.trailArcLen = 0;
         state.distSinceYawTick = 0;
@@ -1023,6 +1257,18 @@
         state.paused = tel.paused;
         btnPause.textContent = state.paused ? "Resume" : "Pause";
       }
+      if (typeof tel.time_scale === "number" && Number.isFinite(tel.time_scale)) {
+        const nowMs = performance.now();
+        if (pendingTimeScale !== null) {
+          if (Math.abs(tel.time_scale - pendingTimeScale) < 1e-6 || nowMs >= pendingTimeScaleUntil) {
+            pendingTimeScale = null;
+            state.timeScale = tel.time_scale;
+          }
+        } else {
+          state.timeScale = tel.time_scale;
+        }
+      }
+      syncTimeScaleUI();
       if (!initializedFromTel) {
         defaultThrust = tel.altitude <= 0.1 && tel.airspeed < 1.0 ? 0 : 48;
         ctrl.thrust = defaultThrust;
@@ -1036,132 +1282,18 @@
         state.distSinceYawTick = 0;
         resetPredictionVisuals();
       }
-      state.latest = tel;
-      if (state.prediction) {
-        const predSample = samplePredictionAt(tel.t);
-        state.predCurrent = predSample;
-        if (predSample && !resetPending) {
-          const prevP = state.predTrail[state.predTrail.length - 1];
-          const dsP = prevP
-            ? Math.hypot(
-                predSample.pos[0] - prevP.pos[0],
-                predSample.pos[1] - prevP.pos[1],
-                predSample.pos[2] - prevP.pos[2]
-              )
-            : 0;
-          if (!prevP || dsP >= 0.25 || (tel.t - prevP.t) >= 0.25) {
-            state.predArcLen += dsP;
-            state.predDistSinceRing += dsP;
-            let ring = !prevP;
-            if (state.predDistSinceRing >= 5.0) {
-              ring = true;
-              state.predDistSinceRing = 0;
-            }
-            state.predTrail.push({
-              pos: predSample.pos,
-              cov: predSample.cov,
-              t: tel.t,
-              s: state.predArcLen,
-              ring,
-            });
-          }
-          if (!prevTel || tel.t > prevTel.t + 1e-6) {
-            updatePredictionMetrics(tel, predSample);
-          }
+      let lastPredMetric = null;
+      if (Array.isArray(tel.samples) && !resetPending) {
+        for (const s of tel.samples) {
+          const m = processTelemetrySample(s, false);
+          if (m) lastPredMetric = m;
         }
       }
-      if (!resetPending) {
-        const prev = state.trail[state.trail.length - 1];
-        const ds = prev
-          ? Math.hypot(tel.pos[0] - prev.pos[0], tel.pos[1] - prev.pos[1], tel.pos[2] - prev.pos[2])
-          : 0;
-        if (!prev || ds >= 0.25) {
-          let yawTick = !prev;
-          if (prev) {
-            let dyaw = tel.yaw_deg - prev.yaw_deg;
-            while (dyaw > 180) dyaw -= 360;
-            while (dyaw < -180) dyaw += 360;
-            const dt = Math.max(1e-3, tel.t - prev.t);
-            const yawRate = Math.abs(dyaw) / dt;
-            const spacing = Math.max(0.25, Math.min(5.0, 5.0 / (1.0 + yawRate / 8.0)));
-            state.distSinceYawTick += ds;
-            if (state.distSinceYawTick >= spacing) {
-              yawTick = true;
-              state.distSinceYawTick = 0;
-            }
-          } else {
-            state.trailArcLen = 0;
-            state.distSinceYawTick = 0;
-          }
-          state.trailArcLen += ds;
-          state.trail.push({
-            pos: tel.pos,
-            right: tel.right,
-            yaw_deg: tel.yaw_deg,
-            t: tel.t,
-            s: state.trailArcLen,
-            yawTick,
-          });
-          pruneTrail();
-        }
+      const finalPredMetric = processTelemetrySample(tel, true);
+      if (finalPredMetric) lastPredMetric = finalPredMetric;
+      if (lastPredMetric) {
+        renderPredictionMetricsUI(lastPredMetric);
       }
-      if (state.followCam) {
-        state.camTarget = [tel.pos[0], tel.pos[1], tel.pos[2]];
-      }
-      elTime.textContent = `${tel.t.toFixed(1)} s`;
-      elSpeed.textContent = `${tel.airspeed.toFixed(1)} m/s`;
-      elAlt.textContent = `${tel.altitude.toFixed(1)} m`;
-      elYaw.textContent = `${tel.yaw_deg.toFixed(1)}°`;
-      elRoll.textContent = `${tel.roll_deg.toFixed(1)}°`;
-      elPitch.textContent = `${tel.pitch_deg.toFixed(1)}°`;
-      elAlpha.textContent = `${tel.alpha_deg.toFixed(1)}°`;
-      elBeta.textContent = `${tel.beta_deg.toFixed(1)}°`;
-      coordBadge.textContent = `X: ${tel.pos[0].toFixed(1)} m \u00a0 Y: ${tel.pos[1].toFixed(1)} m \u00a0 Z: ${tel.pos[2].toFixed(1)} m`;
-
-      if (tel.t === 0) {
-        wasAirborne = false;
-        prevTel = null;
-        lastLandingSimT = null;
-        landingExpiresAtSimT = null;
-        landingBadge.style.display = "none";
-      } else {
-        if (tel.altitude > 0.25) {
-          wasAirborne = true;
-        } else if (wasAirborne && tel.altitude <= 0.05) {
-          wasAirborne = false;
-          if (lastLandingSimT === null || (tel.t - lastLandingSimT) >= 5.0) {
-            lastLandingSimT = tel.t;
-            landingExpiresAtSimT = tel.t + 30.0;
-            const vVert = (Math.abs(tel.vel[2]) < 1e-3 && prevTel) ? prevTel.vel[2] : tel.vel[2];
-            const vHoriz = Math.hypot(tel.vel[0], tel.vel[1]);
-            const pitchDeg = tel.pitch_deg;
-            let html =
-              `<span><span class="landing-lbl">Vh</span>${vHoriz.toFixed(1)} m/s</span>` +
-              `<span><span class="landing-lbl">Vv</span>${vVert.toFixed(1)} m/s</span>` +
-              `<span><span class="landing-lbl">Pitch</span>${pitchDeg.toFixed(1)}°</span>`;
-            const lx = tel.pos[0];
-            const ly = tel.pos[1];
-            if (lx >= -50 && lx <= 50 && ly >= -6 && ly <= 6) {
-              const clDist = Math.abs(ly);
-              const d90 = ((tel.yaw_deg - 90 + 540) % 360) - 180;
-              const d270 = ((tel.yaw_deg - 270 + 540) % 360) - 180;
-              const skew = Math.abs(d90) <= Math.abs(d270) ? d90 : d270;
-              const skewStr = `${skew > 0 ? "+" : ""}${skew.toFixed(1)}°`;
-              html +=
-                `<span class="landing-sep"></span>` +
-                `<span><span class="landing-lbl">CL Dist</span>${clDist.toFixed(2)} m</span>` +
-                `<span><span class="landing-lbl">Skew</span>${skewStr}</span>`;
-            }
-            landingBadge.innerHTML = html;
-            landingBadge.style.display = "inline-flex";
-          }
-        }
-        if (landingExpiresAtSimT !== null && tel.t > landingExpiresAtSimT) {
-          landingBadge.style.display = "none";
-          landingExpiresAtSimT = null;
-        }
-      }
-      prevTel = tel;
     };
   }
 
@@ -1210,7 +1342,10 @@
     ctrl.rudder = trim.rudder;
     state.paused = false;
     state.replaying = false;
+    state.timeScale = 1;
+    pendingTimeScale = null;
     btnPause.textContent = "Pause";
+    syncTimeScaleUI();
     state.trail = [];
     state.trailArcLen = 0;
     state.distSinceYawTick = 0;
@@ -1958,6 +2093,18 @@
       btnPause.click();
       return;
     }
+    if (code === "BracketLeft" && !e.repeat) {
+      stepTimeScale(-1);
+      return;
+    }
+    if (code === "BracketRight" && !e.repeat) {
+      stepTimeScale(1);
+      return;
+    }
+    if (code === "Digit0" && !e.repeat) {
+      setTimeScale(1);
+      return;
+    }
     if (state.viewOnly) return;
     if (code === "KeyC" && !e.repeat) {
       centerSurfaces();
@@ -2324,7 +2471,7 @@
     return "#f25f5c";
   }
 
-  function updatePredictionMetrics(tel, predSample) {
+  function recordPredictionMetric(tel, predSample) {
     const ex = predSample.pos[0] - tel.pos[0];
     const ey = predSample.pos[1] - tel.pos[1];
     const ez = predSample.pos[2] - tel.pos[2];
@@ -2341,14 +2488,20 @@
     m.history.push({ t: tel.t, err: err3d, sig: sig3d });
     if (m.history.length > 360) m.history.shift();
 
+    return { err3d, errH, errV, mahal };
+  }
+
+  function renderPredictionMetricsUI(metric) {
+    const m = state.predMetrics;
+    if (m.samples <= 0) return;
     const rmse3d = Math.sqrt(m.sumSq3d / m.samples);
     const pct2s = (100 * m.in2s) / m.samples;
-    const col = consistencyColor(mahal);
-    const label = mahal <= 1.0 ? "In 1σ" : (mahal <= 2.0 ? "In 2σ" : (mahal <= 3.0 ? "In 3σ" : "> 3σ"));
+    const col = consistencyColor(metric.mahal);
+    const label = metric.mahal <= 1.0 ? "In 1σ" : (metric.mahal <= 2.0 ? "In 2σ" : (metric.mahal <= 3.0 ? "In 3σ" : "> 3σ"));
 
-    if (pErr3d) pErr3d.textContent = `${err3d.toFixed(2)} m`;
-    if (pErrHV) pErrHV.textContent = `${errH.toFixed(1)} / ${errV.toFixed(1)} m`;
-    if (pMahal) { pMahal.textContent = `${mahal.toFixed(2)} σ`; pMahal.style.color = col; }
+    if (pErr3d) pErr3d.textContent = `${metric.err3d.toFixed(2)} m`;
+    if (pErrHV) pErrHV.textContent = `${metric.errH.toFixed(1)} / ${metric.errV.toFixed(1)} m`;
+    if (pMahal) { pMahal.textContent = `${metric.mahal.toFixed(2)} σ`; pMahal.style.color = col; }
     if (pConsist) { pConsist.textContent = label; pConsist.style.color = col; }
     if (pRmse3d) pRmse3d.textContent = `${rmse3d.toFixed(2)} m`;
     if (pPct2s) pPct2s.textContent = `${pct2s.toFixed(0)}%`;
@@ -3377,8 +3530,10 @@
   renderPathRows();
   loadParamsIntoForm();
   syncSliderUI();
+  syncTimeScaleUI();
   (async () => {
     await initPredictionMode();
+    syncTimeScaleUI();
     await refreshSessionsList();
     connect();
   })();

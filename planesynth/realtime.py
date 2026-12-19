@@ -57,6 +57,24 @@ _NONNEGATIVE_KEYS = {
     "mu_rolling",
 }
 
+_TIME_SCALE_MIN = 0.25
+_TIME_SCALE_MAX = 8.0
+_FRAME_PERIOD = 1.0 / 30.0
+_MAX_TICKS_PER_FRAME = 8
+
+
+def _parse_time_scale(raw) -> float | None:
+    """Validate and clamp a requested simulation time scale, rejecting bools/NaN/<=0."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(val) or val <= 0.0:
+        return None
+    return float(np.clip(val, _TIME_SCALE_MIN, _TIME_SCALE_MAX))
+
 
 def _params_to_dict(params: AircraftParams) -> dict[str, float]:
     """Serialize AircraftParams into JSON-friendly floats with degrees for UI angles."""
@@ -270,6 +288,8 @@ def create_app(
             "paused": False,
             "closed": False,
             "replay": None,
+            "time_scale": 1.0,
+            "tick_acc": 0.0,
         }
         rec_traj: list[dict] = []
         rec_cmds: list[dict] = []
@@ -279,6 +299,7 @@ def create_app(
             tel["replaying"] = state["replay"] is not None
             tel["paused"] = state["paused"]
             tel["view_only"] = prediction_mode
+            tel["time_scale"] = float(state["time_scale"])
             tel["cmd"] = {
                 "thrust_pct": float(cmd.thrust_pct),
                 "elevator_pct": float(cmd.elevator_pct),
@@ -299,6 +320,8 @@ def create_app(
             state["replay"] = {"controls": controls, "end_t": float(controls.t[-1])}
             state["cmd"] = controls.at(sim.state.t)
             state["paused"] = False
+            state["time_scale"] = 1.0
+            state["tick_acc"] = 0.0
             rec_traj.clear()
             rec_cmds.clear()
             tel = _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
@@ -307,6 +330,7 @@ def create_app(
                     "type": "session_loaded",
                     "name": sess_name,
                     "config": loaded["config"],
+                    "time_scale": 1.0,
                 }
             )
             await websocket.send_json(tel)
@@ -334,6 +358,12 @@ def create_app(
                                 continue
                             await _start_replay(sess_name)
                             continue
+                        if "time_scale" in msg:
+                            parsed = _parse_time_scale(msg["time_scale"])
+                            if parsed is not None:
+                                state["time_scale"] = parsed
+                                await websocket.send_json(_with_meta(sim.telemetry()))
+                            continue
                         if "paused" in msg:
                             want_paused = bool(msg["paused"])
                             if not want_paused and state["replay"] is None:
@@ -357,6 +387,8 @@ def create_app(
                             sim.reset()
                         state["cmd"] = replace(default_cmd)
                         state["paused"] = False
+                        state["time_scale"] = 1.0
+                        state["tick_acc"] = 0.0
                         rec_traj.clear()
                         rec_cmds.clear()
                         await websocket.send_json(
@@ -399,12 +431,19 @@ def create_app(
                         continue
                     if msg.get("reset_params"):
                         sim.params = replace(sim_params)
-                        await websocket.send_json(sim.telemetry())
+                        await websocket.send_json(_with_meta(sim.telemetry()))
                         continue
                     if isinstance(msg.get("params"), dict):
                         sim.params = _apply_params_update(sim.params, msg["params"])
-                        await websocket.send_json(sim.telemetry())
+                        await websocket.send_json(_with_meta(sim.telemetry()))
                         continue
+                    if "time_scale" in msg:
+                        parsed = _parse_time_scale(msg["time_scale"])
+                        if parsed is not None:
+                            state["time_scale"] = parsed
+                        if set(msg.keys()) == {"time_scale"}:
+                            await websocket.send_json(_with_meta(sim.telemetry()))
+                            continue
                     if "paused" in msg:
                         state["paused"] = bool(msg["paused"])
                     if state["replay"] is None:
@@ -421,22 +460,58 @@ def create_app(
         recv_task = asyncio.create_task(_receiver())
         try:
             substep_dt = 0.01667
+            loop = asyncio.get_running_loop()
+            next_frame_t = loop.time() + _FRAME_PERIOD
             while not state["closed"]:
-                await asyncio.sleep(1.0 / 30.0)
+                sleep_for = next_frame_t - loop.time()
+                if sleep_for > 0.0:
+                    await asyncio.sleep(sleep_for)
+                    next_frame_t += _FRAME_PERIOD
+                else:
+                    await asyncio.sleep(0.0)
+                    next_frame_t = loop.time() + _FRAME_PERIOD
+
                 if state["closed"]:
                     break
+
+                frame_samples: list[dict] = []
                 if not state["paused"]:
-                    if state["replay"] is not None:
-                        state["cmd"] = state["replay"]["controls"].at(sim.state.t)
-                    sim.step(state["cmd"], dt=substep_dt)
-                    sim.step(state["cmd"], dt=substep_dt)
-                    tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
-                    if state["replay"] is not None and sim.state.t >= state["replay"]["end_t"]:
-                        state["replay"] = None
-                        state["paused"] = True
+                    state["tick_acc"] += state["time_scale"]
+                    ticks_run = 0
+                    while state["tick_acc"] >= 1.0 and ticks_run < _MAX_TICKS_PER_FRAME:
+                        if state["replay"] is not None:
+                            state["cmd"] = state["replay"]["controls"].at(sim.state.t)
+                        sim.step(state["cmd"], dt=substep_dt)
+                        sim.step(state["cmd"], dt=substep_dt)
+                        tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
+                        state["tick_acc"] -= 1.0
+                        ticks_run += 1
+                        frame_samples.append(tel)
+                        if state["replay"] is not None and sim.state.t >= state["replay"]["end_t"]:
+                            state["replay"] = None
+                            state["paused"] = True
+                            state["tick_acc"] = 0.0
+                            state["time_scale"] = 1.0
+                            break
+                    tel = frame_samples[-1] if frame_samples else sim.telemetry()
                 else:
                     tel = sim.telemetry()
-                await websocket.send_json(_with_meta(tel))
+
+                payload = _with_meta(tel)
+                if len(frame_samples) > 1:
+                    payload["samples"] = [
+                        {
+                            "t": s["t"],
+                            "pos": s["pos"],
+                            "vel": s["vel"],
+                            "right": s["right"],
+                            "yaw_deg": s["yaw_deg"],
+                            "altitude": s["altitude"],
+                            "pitch_deg": s["pitch_deg"],
+                        }
+                        for s in frame_samples[:-1]
+                    ]
+                await websocket.send_json(payload)
         except (WebSocketDisconnect, Exception):
             pass
         finally:

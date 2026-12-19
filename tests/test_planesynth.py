@@ -850,3 +850,196 @@ def test_cli_trajectory_prediction_parser() -> None:
     a2 = parser.parse_args(["--trajectory-prediction", "pred.csv", "my_session"])
     assert a2.trajectory_prediction == ["pred.csv", "my_session"]
 
+
+def test_time_scale_validation_and_ws_controls(tmp_path) -> None:
+    from planesynth.realtime import _parse_time_scale
+
+    # Validation and clamping
+    for invalid in (True, False, None, "bad", float("nan"), float("inf"), float("-inf"), 0, 0.0, -1.5):
+        assert _parse_time_scale(invalid) is None
+    assert _parse_time_scale(0.05) == 0.25
+    assert _parse_time_scale(20.0) == 8.0
+    for preset in (0.25, 0.5, 1.0, 2.0, 4.0, 8.0):
+        assert _parse_time_scale(preset) == preset
+
+    # Create a short saved session (0.2s) for replay tests
+    sess_dir = tmp_path / "sessions"
+    save_session(
+        sess_dir / "short_run",
+        trajectory_rows=[
+            {"t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+            {"t": 0.2, "x": 1.0, "y": 0.0, "z": 0.0, "vx": 5.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+        ],
+        command_rows=[
+            {"t": 0.0, "thrust_pct": 80.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+            {"t": 0.2, "thrust_pct": 80.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+        ],
+        config={"params": {"mass": 12.0}},
+    )
+    pred_csv = tmp_path / "pred.csv"
+    pred_csv.write_text(
+        "t,x,y,z,std_x,std_y,std_z\n"
+        "0.0,0.1,0.0,0.0,1.0,1.0,1.0\n"
+        "0.2,1.2,0.1,0.0,1.2,1.2,1.2\n",
+        encoding="utf-8",
+    )
+
+    # HTML smoke checks
+    app_norm = create_app(sessions_dir=sess_dir)
+    c_norm = TestClient(app_norm)
+    html = c_norm.get("/").text
+    assert "speed-bar" in html
+    assert "data-speed" in html
+    assert "speedBadge" in html
+    assert "PlaneSynth" not in html
+
+    # Realtime WS: set 4x, observe samples, reset back to 1x
+    with c_norm.websocket_connect("/ws") as ws:
+        init_tel = ws.receive_json()
+        assert np.isclose(init_tel["time_scale"], 1.0)
+
+        ws.send_json({"time_scale": 4.0})
+        saw_4x = False
+        saw_samples = False
+        for _ in range(10):
+            m = ws.receive_json()
+            if "t" in m and np.isclose(m.get("time_scale", 0.0), 4.0):
+                saw_4x = True
+                if isinstance(m.get("samples"), list) and len(m["samples"]) >= 1:
+                    saw_samples = True
+                    break
+        assert saw_4x
+        assert saw_samples
+
+        ws.send_json({"reset": True})
+        reset_ok = False
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("t") == 0.0 and np.isclose(m.get("time_scale", 0.0), 1.0):
+                reset_ok = True
+                break
+        assert reset_ok
+
+    # Prediction (view-only) WS: time_scale allowed, replay resets to 1x, natural end resets to 1x
+    app_pred = create_app(
+        sessions_dir=sess_dir,
+        prediction_path=pred_csv,
+        prediction_session="short_run",
+    )
+    c_pred = TestClient(app_pred)
+    with c_pred.websocket_connect("/ws") as ws:
+        loaded = ws.receive_json()
+        assert loaded.get("type") == "session_loaded"
+        assert np.isclose(loaded.get("time_scale", 0.0), 1.0)
+        tel0 = ws.receive_json()
+        assert np.isclose(tel0["time_scale"], 1.0)
+
+        ws.send_json({"time_scale": 2.0})
+        saw_2x = False
+        saw_end_reset = False
+        for _ in range(30):
+            m = ws.receive_json()
+            assert m.get("type") != "error"
+            if "t" in m and np.isclose(m.get("time_scale", 0.0), 2.0):
+                saw_2x = True
+            if saw_2x and m.get("replaying") is False and m.get("paused") is True:
+                assert np.isclose(m.get("time_scale", 0.0), 1.0)
+                saw_end_reset = True
+                break
+        assert saw_2x
+        assert saw_end_reset
+
+        # Starting a new replay while at non-1x speed resets back to 1x
+        ws.send_json({"time_scale": 4.0})
+        for _ in range(10):
+            m = ws.receive_json()
+            if "t" in m and np.isclose(m.get("time_scale", 0.0), 4.0):
+                break
+        ws.send_json({"replay_session": "short_run"})
+        reloaded = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "session_loaded":
+                reloaded = m
+                break
+        assert reloaded is not None
+        assert np.isclose(reloaded.get("time_scale", 0.0), 1.0)
+
+
+def test_time_scale_physics_and_prediction_determinism(tmp_path) -> None:
+    from planesynth.prediction import evaluate_prediction_metrics, load_trajectory_prediction
+
+    sess_dir = tmp_path / "sessions"
+    save_session(
+        sess_dir / "det_run",
+        trajectory_rows=[
+            {"t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+            {"t": 0.4, "x": 2.0, "y": 0.0, "z": 0.0, "vx": 10.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+        ],
+        command_rows=[
+            {"t": 0.0, "thrust_pct": 85.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+            {"t": 0.2, "thrust_pct": 90.0, "elevator_pct": 5.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+            {"t": 0.4, "thrust_pct": 70.0, "elevator_pct": -2.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+        ],
+        config={"params": {"mass": 12.0}},
+    )
+    pred_csv = tmp_path / "pred_det.csv"
+    pred_csv.write_text(
+        "t,x,y,z,std_x,std_y,std_z\n"
+        "0.0,0.05,0.0,0.0,0.8,0.8,0.8\n"
+        "0.2,0.4,0.05,0.0,1.0,1.0,1.0\n"
+        "0.4,1.2,0.1,0.0,1.2,1.2,1.2\n",
+        encoding="utf-8",
+    )
+    pred = load_trajectory_prediction(pred_csv)
+
+    def _run_replay_at(speed: float) -> tuple[np.ndarray, np.ndarray]:
+        app = create_app(
+            sessions_dir=sess_dir,
+            prediction_path=pred_csv,
+            prediction_session="det_run",
+        )
+        client = TestClient(app)
+        ts: list[float] = []
+        positions: list[list[float]] = []
+        last_t = -1.0
+        with client.websocket_connect("/ws") as ws:
+            _ = ws.receive_json()  # session_loaded
+            tel0 = ws.receive_json()
+            ts.append(float(tel0["t"]))
+            positions.append(list(tel0["pos"]))
+            last_t = float(tel0["t"])
+
+            ws.send_json({"time_scale": speed})
+            for _ in range(120):
+                m = ws.receive_json()
+                if "t" not in m:
+                    continue
+                for s in m.get("samples", []) + [m]:
+                    st = float(s["t"])
+                    if st > last_t + 1e-6:
+                        ts.append(st)
+                        positions.append(list(s["pos"]))
+                        last_t = st
+                if m.get("replaying") is False and m.get("paused") is True:
+                    break
+        return np.asarray(ts, dtype=float), np.asarray(positions, dtype=float)
+
+    runs = {spd: _run_replay_at(spd) for spd in (0.5, 1.0, 4.0)}
+    t_ref, p_ref = runs[1.0]
+    m_ref = evaluate_prediction_metrics(t_ref, p_ref, pred)
+
+    for spd in (0.5, 4.0):
+        t_cur, p_cur = runs[spd]
+        assert len(t_cur) == len(t_ref)
+        assert np.allclose(t_cur, t_ref, atol=1e-9)
+        assert np.allclose(p_cur, p_ref, atol=1e-9)
+        m_cur = evaluate_prediction_metrics(t_cur, p_cur, pred)
+        assert m_cur["samples"] == m_ref["samples"]
+        assert np.isclose(m_cur["rmse_3d"], m_ref["rmse_3d"], atol=1e-12)
+        assert np.isclose(m_cur["pct_within_2sigma"], m_ref["pct_within_2sigma"], atol=1e-12)
+
