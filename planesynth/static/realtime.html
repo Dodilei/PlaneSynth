@@ -94,7 +94,7 @@
       flex-direction: column;
       align-items: stretch;
       gap: 8px;
-      width: 400px;
+      width: 458px;
       max-width: 100%;
       box-sizing: border-box;
     }
@@ -235,7 +235,7 @@
     }
     #instrumentCanvas {
       display: block;
-      width: 382px;
+      width: 439px;
       height: 128px;
     }
     .badge {
@@ -961,7 +961,7 @@
       </div>
       <div class="hud-bottom-center">
         <div id="landingBadge" class="badge landing" style="display:none;"></div>
-        <div class="hud-instruments" aria-label="Attitude and Heading Indicators">
+        <div class="hud-instruments" aria-label="Altimeter, Attitude, Heading, Airspeed, and Vertical Speed Indicators">
           <canvas id="instrumentCanvas"></canvas>
         </div>
       </div>
@@ -1335,7 +1335,7 @@
   const tubeCtx = tubeCanvas.getContext("2d");
   const instCanvas = document.getElementById("instrumentCanvas");
   const instCtx = instCanvas.getContext("2d");
-  const INST_W = 424;
+  const INST_W = 488;
   const INST_H = 142;
   const INST_SCALE = 0.9;
 
@@ -1498,6 +1498,8 @@
     followCam: true,
     followYaw: null,
     followYawTurnDir: 1,
+    altScaleIdx: null,
+    altScaleDisplay: null,
     camYaw: Math.PI - 0.35,
     camPitch: 0.35,
     camDist: 42,
@@ -4126,10 +4128,11 @@
     return Math.sqrt((2 * mass * g) / (rho * area * clMax));
   }
 
-  function drawVerticalSpeedBar(c, x, y, w, h, vSpeed) {
+  function drawVerticalSpeedBar(c, x, y, w, h, vSpeed, ticksSide = "right") {
     const maxVs = 10;
     const clamped = Math.max(-maxVs, Math.min(maxVs, vSpeed));
     const midY = y + h * 0.5;
+    const ticksRight = ticksSide !== "left";
 
     c.save();
     c.fillStyle = "#111722";
@@ -4159,16 +4162,303 @@
 
     c.font = "600 8.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
     c.fillStyle = "#8fa1ba";
-    c.textAlign = "right";
+    c.textAlign = ticksRight ? "left" : "right";
     c.textBaseline = "middle";
     for (const tick of [10, 5, 0, -5, -10]) {
       const ty = midY - (tick / maxVs) * (h * 0.5 - 3);
       c.beginPath();
+      if (ticksRight) {
+        c.moveTo(x + w, ty);
+        c.lineTo(x + w + 3, ty);
+        c.stroke();
+        c.fillText(String(tick), x + w + 5, ty);
+      } else {
+        c.moveTo(x - 3, ty);
+        c.lineTo(x, ty);
+        c.stroke();
+        c.fillText(String(tick), x - 5, ty);
+      }
+    }
+    c.restore();
+  }
+
+  function altimeterScaleAtIndex(idx) {
+    const i = Math.max(0, Math.floor(Number.isFinite(idx) ? idx : 0));
+    const k = i + 2;
+    const decade = Math.floor(k / 3);
+    const mantissa = [1, 2, 5][k % 3];
+    return mantissa * Math.pow(10, decade);
+  }
+
+  function chooseAltimeterScaleIndex(altitude, currentIdx) {
+    const alt = Math.max(0, Number.isFinite(altitude) ? altitude : 0);
+    if (currentIdx === null || currentIdx === undefined || !Number.isFinite(currentIdx)) {
+      let idx = 0;
+      while (alt > altimeterScaleAtIndex(idx) * 0.85) idx += 1;
+      return idx;
+    }
+    let idx = Math.max(0, Math.floor(currentIdx));
+    while (alt > altimeterScaleAtIndex(idx) * 0.90) idx += 1;
+    while (idx > 0 && alt < altimeterScaleAtIndex(idx - 1) * 0.78) idx -= 1;
+    return idx;
+  }
+
+  function altimeterTickStep(scaleMax) {
+    const s = Math.max(1, Number.isFinite(scaleMax) ? scaleMax : 5);
+    const exp = Math.floor(Math.log10(s));
+    const lead = Math.round(s / Math.pow(10, exp));
+    return lead === 2 ? s / 4 : s / 5;
+  }
+
+  function formatAltimeterTick(val) {
+    if (!Number.isFinite(val) || val <= 0) return "0";
+    if (val >= 1000) {
+      const k = val / 1000;
+      return Number.isInteger(k) ? `${k}k` : `${+k.toFixed(1)}k`;
+    }
+    return String(Math.round(val));
+  }
+
+  function formatAltimeterReadout(altitude) {
+    const alt = Math.max(0, Number.isFinite(altitude) ? altitude : 0);
+    if (alt >= 1000) return `ALT ${(alt / 1000).toFixed(2)}k`;
+    if (alt >= 100) return `ALT ${alt.toFixed(0)}m`;
+    return `ALT ${alt.toFixed(1)}m`;
+  }
+
+  function stepAltimeterDisplayScale(currentDisplay, targetScale, dt) {
+    if (!Number.isFinite(currentDisplay) || currentDisplay <= 0 || !Number.isFinite(dt) || dt <= 0) {
+      return targetScale;
+    }
+    const ratio = targetScale / currentDisplay;
+    if (ratio > 3.0 || ratio < 1 / 3.0) {
+      return targetScale;
+    }
+    const alpha = 1 - Math.exp(-Math.min(dt, 0.1) * 8);
+    const next = Math.exp(Math.log(currentDisplay) + (Math.log(targetScale) - Math.log(currentDisplay)) * alpha);
+    return Math.abs(next - targetScale) / targetScale < 0.002 ? targetScale : next;
+  }
+
+  function drawAltimeterBar(c, x, y, w, h, altitude, vSpeed, displayScale, targetScale) {
+    const gndH = 7;
+    const gndY = y + h - gndH;
+    const topY = y + 3;
+    const usableH = gndY - topY;
+    const alt = Math.max(0, Number.isFinite(altitude) ? altitude : 0);
+    const scale = Math.max(1, Number.isFinite(displayScale) ? displayScale : 5);
+    const tScale = Math.max(1, Number.isFinite(targetScale) ? targetScale : scale);
+    const altToY = (a) => gndY - Math.max(0, Math.min(1, a / scale)) * usableH;
+    const altY = altToY(alt);
+    const isGrounded = alt <= 0.05;
+
+    let predictorHitsGroundFast = false;
+    const hasTrend = Number.isFinite(vSpeed) && Math.abs(vSpeed) > 0.15;
+    let projAlt = alt;
+    let projY = altY;
+    if (hasTrend) {
+      projAlt = Math.max(0, alt + vSpeed * 1.5);
+      projY = altToY(projAlt);
+      if (!isGrounded && vSpeed < -1.2 && projAlt <= 0.05) {
+        predictorHitsGroundFast = true;
+      }
+    }
+
+    c.save();
+
+    // Clipped interior layers
+    c.save();
+    c.beginPath();
+    c.roundRect(x, y, w, h, 4);
+    c.clip();
+
+    // 1. Instrument face
+    c.fillStyle = "#111722";
+    c.fillRect(x, y, w, h);
+
+    // 2. Dynamic real-meter landing proximity zones
+    const y2 = altToY(2);
+    const y5 = altToY(5);
+    if (y2 - y5 > 0.5) {
+      c.fillStyle = "rgba(255, 183, 3, 0.10)";
+      c.fillRect(x, y5, w, y2 - y5);
+      c.fillStyle = "#ffb703";
+      c.fillRect(x + 1.5, y5, 2.5, y2 - y5);
+    }
+    if (gndY - y2 > 0.5) {
+      c.fillStyle = "rgba(242, 95, 92, 0.16)";
+      c.fillRect(x, y2, w, gndY - y2);
+      c.fillStyle = "#f25f5c";
+      c.fillRect(x + 1.5, y2, 2.5, gndY - y2);
+    }
+
+    // 3. Distance-from-ground AGL column
+    const colX = x + 4.5;
+    const colW = w - 6.5;
+    const colH = gndY - altY;
+    if (colH > 0.5) {
+      const colGrad = c.createLinearGradient(0, altY, 0, gndY);
+      if (alt <= 2.0) {
+        colGrad.addColorStop(0, "#ff6b35");
+        colGrad.addColorStop(1, "rgba(242, 95, 92, 0.28)");
+      } else if (alt <= 5.0) {
+        colGrad.addColorStop(0, "#ffb703");
+        colGrad.addColorStop(1, "rgba(255, 183, 3, 0.24)");
+      } else {
+        colGrad.addColorStop(0, "#38bdf8");
+        colGrad.addColorStop(1, "rgba(74, 144, 226, 0.20)");
+      }
+      c.fillStyle = colGrad;
+      c.fillRect(colX, altY, colW, colH);
+
+      // Landing meter clearance rungs
+      if (scale <= 22 && !isGrounded) {
+        const rungStep = scale <= 11 ? 1 : 2;
+        c.strokeStyle = "rgba(14, 19, 27, 0.45)";
+        c.lineWidth = 1;
+        for (let m = rungStep; m < alt; m += rungStep) {
+          const ry = altToY(m);
+          if (ry > altY + 1 && ry < gndY - 1) {
+            c.beginPath();
+            c.moveTo(colX, ry);
+            c.lineTo(colX + colW, ry);
+            c.stroke();
+          }
+        }
+      }
+    }
+
+    // 4. 1.5-second altitude trend / touchdown predictor vector
+    if (hasTrend && Math.abs(projY - altY) > 2.5) {
+      const tx = x + w - 4;
+      let tColor;
+      if (vSpeed > 0) {
+        tColor = "#3ddc97";
+      } else if (projAlt <= 0.05 && !isGrounded) {
+        tColor = vSpeed < -1.2 ? "#f25f5c" : "#ffb703";
+      } else {
+        tColor = vSpeed < -2.5 ? "#f25f5c" : "#ffb703";
+      }
+      c.strokeStyle = tColor;
+      c.fillStyle = tColor;
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(tx, altY);
+      c.lineTo(tx, projY);
+      c.stroke();
+
+      if (projAlt <= 0.05 && vSpeed < 0 && !isGrounded) {
+        c.fillRect(tx - 2.5, gndY - 2, 5, 2);
+      } else {
+        const dir = projY < altY ? -1 : 1;
+        c.beginPath();
+        c.moveTo(tx, projY);
+        c.lineTo(tx - 2.5, projY - dir * 3);
+        c.lineTo(tx + 2.5, projY - dir * 3);
+        c.closePath();
+        c.fill();
+      }
+    }
+
+    // 5. Earth-hatched ground datum floor
+    const earthGrad = c.createLinearGradient(0, gndY, 0, y + h);
+    earthGrad.addColorStop(0, "#7a4b25");
+    earthGrad.addColorStop(1, "#422712");
+    c.fillStyle = earthGrad;
+    c.fillRect(x, gndY, w, gndH);
+
+    c.strokeStyle = "rgba(230, 195, 155, 0.28)";
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let hx = x - gndH; hx < x + w + gndH; hx += 5) {
+      c.moveTo(hx, y + h);
+      c.lineTo(hx + gndH, gndY);
+    }
+    c.stroke();
+
+    c.strokeStyle = isGrounded ? "#3ddc97" : (predictorHitsGroundFast ? "#f25f5c" : "#d49a6a");
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.moveTo(x, gndY);
+    c.lineTo(x + w, gndY);
+    c.stroke();
+
+    c.restore(); // end interior clip
+
+    // 6. Outer bezel
+    c.strokeStyle = "#3a4a63";
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.roundRect(x, y, w, h, 4);
+    c.stroke();
+
+    // 7. Aircraft altitude marker & inward pointer chevron
+    const markerColor = isGrounded ? "#3ddc97" : "#ff6b35";
+    c.strokeStyle = markerColor;
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(x + 2, altY);
+    c.lineTo(x + w - 1, altY);
+    c.stroke();
+
+    c.fillStyle = markerColor;
+    c.beginPath();
+    c.moveTo(x + w - 1, altY);
+    c.lineTo(x + w + 4.5, altY - 3.5);
+    c.lineTo(x + w + 4.5, altY + 3.5);
+    c.closePath();
+    c.fill();
+
+    // 8. Left-side adaptive ticks & labels
+    c.font = "600 8.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.textAlign = "right";
+    c.textBaseline = "middle";
+
+    // Ground 0 tick
+    const gndLabelColor = isGrounded ? "#3ddc97" : "#d49a6a";
+    c.strokeStyle = gndLabelColor;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(x - 3, gndY);
+    c.lineTo(x, gndY);
+    c.stroke();
+    c.fillStyle = gndLabelColor;
+    c.fillText("0", x - 5, gndY);
+
+    const step = altimeterTickStep(tScale);
+    const stepPx = (step / scale) * usableH;
+    if (stepPx >= 16) {
+      c.strokeStyle = "rgba(143, 161, 186, 0.45)";
+      c.lineWidth = 1;
+      for (let k = 0; ; k += 1) {
+        const mv = (k + 0.5) * step;
+        if (mv > scale * 1.001) break;
+        const my = gndY - (mv / scale) * usableH;
+        if (my < topY - 1) break;
+        c.beginPath();
+        c.moveTo(x - 2, my);
+        c.lineTo(x, my);
+        c.stroke();
+      }
+    }
+
+    let lastLabelY = gndY;
+    for (let v = step; v <= scale * 1.001; v += step) {
+      const ty = gndY - (v / scale) * usableH;
+      if (ty < topY - 1) break;
+      const isLandingTick = v <= 5 && scale <= 10.5;
+      c.strokeStyle = isLandingTick ? "#ffb703" : "#8fa1ba";
+      c.lineWidth = 1;
+      c.beginPath();
       c.moveTo(x - 3, ty);
       c.lineTo(x, ty);
       c.stroke();
-      c.fillText(String(tick), x - 5, ty);
+      if (lastLabelY - ty >= 10.5) {
+        c.fillStyle = isLandingTick ? "#ffb703" : "#8fa1ba";
+        c.fillText(formatAltimeterTick(v), x - 5, ty);
+        lastLabelY = ty;
+      }
     }
+
     c.restore();
   }
 
@@ -4733,19 +5023,25 @@
     c.restore();
   }
 
-  function drawInstruments(tel) {
+  function drawInstruments(tel, dt = 0) {
     instCtx.clearRect(0, 0, INST_W, INST_H);
     const roll = tel ? tel.roll_deg : 0;
     const pitch = tel ? tel.pitch_deg : 0;
     const yaw = tel ? tel.yaw_deg : 0;
     const vSpeed = tel && tel.vel ? tel.vel[2] : 0;
     const airspeed = tel ? tel.airspeed : 0;
+    const altitude = tel && Number.isFinite(tel.altitude) ? tel.altitude : 0;
     const vStall = computeStallSpeed();
 
-    drawVerticalSpeedBar(instCtx, 24, 10, 18, 102, vSpeed);
-    drawHorizonIndicator(instCtx, 112, 60, 52, roll, pitch);
-    drawHeadingIndicator(instCtx, 236, 60, 52, yaw);
-    drawAirspeedIndicator(instCtx, 360, 60, 52, airspeed, vStall);
+    state.altScaleIdx = chooseAltimeterScaleIndex(altitude, state.altScaleIdx);
+    const altTargetScale = altimeterScaleAtIndex(state.altScaleIdx);
+    state.altScaleDisplay = stepAltimeterDisplayScale(state.altScaleDisplay, altTargetScale, dt);
+
+    drawAltimeterBar(instCtx, 32, 10, 18, 102, altitude, vSpeed, state.altScaleDisplay, altTargetScale);
+    drawHorizonIndicator(instCtx, 120, 60, 52, roll, pitch);
+    drawHeadingIndicator(instCtx, 244, 60, 52, yaw);
+    drawAirspeedIndicator(instCtx, 368, 60, 52, airspeed, vStall);
+    drawVerticalSpeedBar(instCtx, 438, 10, 18, 102, vSpeed, "right");
 
     const pInt = Math.round(pitch) || 0;
     const rInt = Math.round(roll) || 0;
@@ -4759,10 +5055,11 @@
     instCtx.fillStyle = "#e6edf7";
     instCtx.textAlign = "center";
     instCtx.textBaseline = "middle";
-    instCtx.fillText(`VS ${vsStr}`, 28, 131);
-    instCtx.fillText(`P ${pStr}  R ${rStr}`, 112, 131);
-    instCtx.fillText(`HDG ${hStr}°`, 236, 131);
-    instCtx.fillText(`${airspeed.toFixed(1)} m/s`, 360, 131);
+    instCtx.fillText(formatAltimeterReadout(altitude), 38, 131);
+    instCtx.fillText(`P ${pStr}  R ${rStr}`, 120, 131);
+    instCtx.fillText(`HDG ${hStr}°`, 244, 131);
+    instCtx.fillText(`${airspeed.toFixed(1)} m/s`, 368, 131);
+    instCtx.fillText(`VS ${vsStr}`, 450, 131);
   }
 
   let lastFrameTime = performance.now();
@@ -5314,7 +5611,7 @@
       }
     }
 
-    drawInstruments(state.latest);
+    drawInstruments(state.latest, dt);
     drawMinimap(state.latest);
     requestAnimationFrame(render);
   }

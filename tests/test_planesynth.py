@@ -261,6 +261,7 @@ def test_realtime_app_http_and_ws() -> None:
     assert "landingBadge" in resp.text
     assert "CL Dist" in resp.text
     assert "Skew" in resp.text
+    assert "drawAltimeterBar" in resp.text
     assert "drawVerticalSpeedBar" in resp.text
     assert "drawAirspeedIndicator" in resp.text
     assert "computeStallSpeed" in resp.text
@@ -1530,6 +1531,147 @@ console.log("OK");
     )
     proc = subprocess.run([node, "-e", js_harness], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"JS minimap harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "OK" in proc.stdout
+
+
+def test_altimeter_helpers_and_instrument_layout() -> None:
+    import re
+    import shutil
+    import subprocess
+
+    app = create_app()
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+
+    for token in (
+        "drawAltimeterBar",
+        "altimeterScaleAtIndex",
+        "chooseAltimeterScaleIndex",
+        "altimeterTickStep",
+        "formatAltimeterTick",
+        "formatAltimeterReadout",
+        "stepAltimeterDisplayScale",
+    ):
+        assert token in html
+    assert "PlaneSynth" not in html
+
+    # Verify left-to-right instrument ordering in drawInstruments
+    fn_start = html.index("  function drawInstruments(")
+    fn_end = html.index("  let lastFrameTime =", fn_start)
+    draw_fn = html[fn_start:fn_end]
+
+    def _x_pos(call_name: str) -> float:
+        m = re.search(rf"{call_name}\(\s*instCtx\s*,\s*([0-9.]+)", draw_fn)
+        assert m is not None, f"Missing call to {call_name} in drawInstruments"
+        return float(m.group(1))
+
+    alt_x = _x_pos("drawAltimeterBar")
+    horizon_x = _x_pos("drawHorizonIndicator")
+    heading_x = _x_pos("drawHeadingIndicator")
+    airspeed_x = _x_pos("drawAirspeedIndicator")
+    vs_x = _x_pos("drawVerticalSpeedBar")
+    assert alt_x < horizon_x < heading_x < airspeed_x < vs_x, (
+        f"Unexpected instrument order: alt={alt_x}, horizon={horizon_x}, "
+        f"heading={heading_x}, airspeed={airspeed_x}, vs={vs_x}"
+    )
+    assert re.search(r'drawVerticalSpeedBar\([^)]*"right"\s*\)', draw_fn) is not None
+
+    node = shutil.which("node")
+    assert node is not None, "node is required to run JS altimeter helper tests"
+
+    start = html.index("  function altimeterScaleAtIndex(")
+    end = html.index("  function drawAltimeterBar(")
+    snippet = html[start:end]
+
+    js_harness = (
+        snippet
+        + r"""
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+function near(a, b, tol = 1e-6) {
+  return Math.abs(a - b) <= tol;
+}
+
+// altimeterScaleAtIndex 1-2-5 progression starting at 5 m
+const expectedScales = [5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+for (let i = 0; i < expectedScales.length; i++) {
+  assert(altimeterScaleAtIndex(i) === expectedScales[i], `scale[${i}] wrong: ${altimeterScaleAtIndex(i)}`);
+}
+assert(altimeterScaleAtIndex(-5) === 5, "negative index should clamp to 5");
+assert(altimeterScaleAtIndex(NaN) === 5, "NaN index should clamp to 5");
+
+// chooseAltimeterScaleIndex initial selection
+assert(chooseAltimeterScaleIndex(0, null) === 0, "0m init should select 5m");
+assert(chooseAltimeterScaleIndex(4.0, null) === 0, "4m init should select 5m");
+assert(chooseAltimeterScaleIndex(4.5, null) === 1, "4.5m init should select 10m");
+assert(chooseAltimeterScaleIndex(30, null) === 3, "30m init should select 50m");
+assert(chooseAltimeterScaleIndex(-10, null) === 0, "negative alt should clamp to 0 -> 5m");
+assert(chooseAltimeterScaleIndex(NaN, null) === 0, "NaN alt should clamp to 0 -> 5m");
+
+// Hysteresis deadbands
+assert(chooseAltimeterScaleIndex(4.4, 0) === 0, "4.4m at idx 0 should hold 5m");
+assert(chooseAltimeterScaleIndex(4.6, 0) === 1, "4.6m at idx 0 should zoom out to 10m");
+assert(chooseAltimeterScaleIndex(4.2, 1) === 1, "4.2m at idx 1 should hold 10m in deadband");
+assert(chooseAltimeterScaleIndex(3.8, 1) === 0, "3.8m at idx 1 should zoom in to 5m for landing");
+assert(chooseAltimeterScaleIndex(8.5, 1) === 1, "8.5m at idx 1 should hold 10m");
+assert(chooseAltimeterScaleIndex(9.2, 1) === 2, "9.2m at idx 1 should zoom out to 20m");
+assert(chooseAltimeterScaleIndex(8.2, 2) === 2, "8.2m at idx 2 should hold 20m in deadband");
+assert(chooseAltimeterScaleIndex(7.5, 2) === 1, "7.5m at idx 2 should zoom in to 10m");
+
+// altimeterTickStep (4 intervals for 20/200/2000, 5 for others)
+assert(altimeterTickStep(5) === 1, "step(5) wrong");
+assert(altimeterTickStep(10) === 2, "step(10) wrong");
+assert(altimeterTickStep(20) === 5, "step(20) wrong");
+assert(altimeterTickStep(50) === 10, "step(50) wrong");
+assert(altimeterTickStep(100) === 20, "step(100) wrong");
+assert(altimeterTickStep(200) === 50, "step(200) wrong");
+assert(altimeterTickStep(500) === 100, "step(500) wrong");
+assert(altimeterTickStep(1000) === 200, "step(1000) wrong");
+assert(altimeterTickStep(2000) === 500, "step(2000) wrong");
+
+// formatAltimeterTick
+assert(formatAltimeterTick(0) === "0", "tick 0 wrong");
+assert(formatAltimeterTick(5) === "5", "tick 5 wrong");
+assert(formatAltimeterTick(500) === "500", "tick 500 wrong");
+assert(formatAltimeterTick(1000) === "1k", "tick 1000 wrong");
+assert(formatAltimeterTick(1500) === "1.5k", "tick 1500 wrong");
+assert(formatAltimeterTick(2000) === "2k", "tick 2000 wrong");
+
+// formatAltimeterReadout
+assert(formatAltimeterReadout(-2) === "ALT 0.0m", "negative readout wrong");
+assert(formatAltimeterReadout(3.4) === "ALT 3.4m", "low alt readout wrong");
+assert(formatAltimeterReadout(99.9) === "ALT 99.9m", "sub-100 readout wrong");
+assert(formatAltimeterReadout(123.4) === "ALT 123m", "cruise readout wrong");
+assert(formatAltimeterReadout(1250) === "ALT 1.25k", "km readout wrong");
+
+// stepAltimeterDisplayScale smooth convergence and large-jump snap
+{
+  assert(stepAltimeterDisplayScale(null, 10, 0.016) === 10, "null display should snap");
+  assert(stepAltimeterDisplayScale(5, 50, 0.016) === 50, "large jump (>3x) should snap");
+  assert(stepAltimeterDisplayScale(50, 5, 0.016) === 5, "large drop (<1/3x) should snap");
+  let d = 5;
+  for (let i = 0; i < 40; i++) {
+    const next = stepAltimeterDisplayScale(d, 10, 0.033);
+    assert(next >= d && next <= 10, `non-monotonic upward step: ${d} -> ${next}`);
+    d = next;
+  }
+  assert(near(d, 10, 0.01), `did not converge upward: ${d}`);
+  for (let i = 0; i < 40; i++) {
+    const next = stepAltimeterDisplayScale(d, 5, 0.033);
+    assert(next <= d && next >= 5, `non-monotonic downward step: ${d} -> ${next}`);
+    d = next;
+  }
+  assert(near(d, 5, 0.01), `did not converge downward: ${d}`);
+}
+
+console.log("OK");
+"""
+    )
+    proc = subprocess.run([node, "-e", js_harness], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS altimeter harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "OK" in proc.stdout
 
 
