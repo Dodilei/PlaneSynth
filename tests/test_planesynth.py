@@ -242,7 +242,7 @@ def test_realtime_app_http_and_ws() -> None:
     assert resp.status_code == 200
     assert "Flight Sim" in resp.text
     assert "PlaneSynth" not in resp.text
-    assert "btnToggleConfig" in resp.text
+    assert "btnHudPlaneConfig" in resp.text
     assert "/api/params" in resp.text
     assert "CHARGE_RATE" in resp.text
     assert "SPRING_RATE" in resp.text

@@ -54,15 +54,49 @@
       gap: 10px;
       align-items: center;
     }
-    .hud-bottom-left {
+    .hud-bottom {
       position: absolute;
       bottom: 14px;
       left: 16px;
+      right: 16px;
       pointer-events: none;
+      z-index: 5;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: end;
+      gap: 14px;
+    }
+    .hud-bottom-left {
+      min-width: 0;
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
+      align-items: flex-end;
+      align-content: flex-end;
+      gap: 8px 10px;
+    }
+    .hud-time-stack {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .hud-time-row {
+      display: inline-flex;
       align-items: center;
+      gap: 10px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .hud-bottom-center {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      width: 400px;
+      max-width: 100%;
+      box-sizing: border-box;
     }
     .hud-top-right {
       position: absolute;
@@ -70,11 +104,134 @@
       right: 14px;
       pointer-events: none;
       z-index: 5;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+    }
+    .hud-instruments {
+      width: 100%;
+      display: flex;
+      justify-content: center;
       background: rgba(22, 29, 41, 0.85);
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 6px 8px;
       backdrop-filter: blur(6px);
+      box-sizing: border-box;
+    }
+    button.hud-icon-btn {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: 8px;
+      background: rgba(22, 29, 41, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text);
+      backdrop-filter: blur(6px);
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+    button.hud-icon-btn:hover {
+      background: rgba(32, 42, 58, 0.95);
+      border-color: var(--accent);
+    }
+    button.hud-icon-btn.active {
+      background: rgba(74, 144, 226, 0.25);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.hud-icon-btn svg {
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+    button.hud-round-btn {
+      position: relative;
+      pointer-events: auto;
+      flex: 0 0 36px;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(22, 29, 41, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text);
+      backdrop-filter: blur(6px);
+      cursor: pointer;
+      user-select: none;
+      touch-action: none;
+      transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.14s;
+    }
+    button.hud-round-btn:hover {
+      background: rgba(32, 42, 58, 0.95);
+      border-color: var(--accent);
+    }
+    button.hud-round-btn.holding {
+      color: var(--orange);
+      border-color: rgba(255, 107, 53, 0.55);
+      transform: scale(0.95);
+    }
+    button.hud-round-btn.holding.near-reset {
+      color: var(--red);
+      border-color: rgba(242, 95, 92, 0.7);
+    }
+    button.hud-round-btn.holding.reset-armed {
+      color: var(--red);
+      border-color: rgba(242, 95, 92, 0.9);
+      background: rgba(242, 95, 92, 0.16);
+      transform: scale(1.04);
+      box-shadow: 0 0 0 3px rgba(242, 95, 92, 0.18);
+    }
+    button.hud-round-btn.did-reset {
+      color: var(--red);
+      border-color: rgba(242, 95, 92, 0.85);
+      background: rgba(242, 95, 92, 0.18);
+      transform: scale(1.08);
+    }
+    button.hud-round-btn .hold-ring {
+      position: absolute;
+      inset: -1px;
+      width: calc(100% + 2px);
+      height: calc(100% + 2px);
+      transform: rotate(-90deg);
+      pointer-events: none;
+    }
+    button.hud-round-btn .hold-ring circle {
+      fill: none;
+      stroke: var(--orange);
+      stroke-width: 2.5;
+      stroke-linecap: round;
+      stroke-dasharray: 100.531;
+      stroke-dashoffset: 100.531;
+      opacity: 0;
+      transition: stroke 0.15s, opacity 0.12s;
+    }
+    button.hud-round-btn.holding .hold-ring circle {
+      opacity: 1;
+    }
+    button.hud-round-btn.holding.near-reset .hold-ring circle {
+      stroke: var(--red);
+    }
+    button.hud-round-btn.did-reset .hold-ring circle {
+      stroke: var(--red);
+      stroke-dashoffset: 0 !important;
+      opacity: 0.9;
+      transition: stroke 0.12s, opacity 0.35s ease;
+    }
+    button.hud-round-btn .round-icon {
+      position: relative;
+      z-index: 1;
+      width: 15px;
+      height: 15px;
+      display: block;
     }
     #instrumentCanvas {
       display: block;
@@ -91,19 +248,38 @@
       color: var(--muted);
     }
     .badge.coords {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       font-variant-numeric: tabular-nums;
       color: var(--text);
       font-size: 14px;
       padding: 7px 14px;
     }
     .badge.landing {
+      width: 100%;
+      box-sizing: border-box;
+      border-radius: 10px;
       font-variant-numeric: tabular-nums;
       color: var(--text);
-      font-size: 14px;
-      padding: 7px 14px;
+      font-size: 12.5px;
+      padding: 6px 10px;
       border-color: rgba(61, 220, 151, 0.5);
       align-items: center;
-      gap: 16px;
+      justify-content: space-evenly;
+      gap: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      backdrop-filter: blur(6px);
+    }
+    .badge.landing > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .badge.landing > .landing-sep {
+      flex: 0 0 1px;
     }
     .landing-lbl {
       color: var(--muted);
@@ -118,21 +294,35 @@
     .badge.ok { color: var(--green); border-color: rgba(61, 220, 151, 0.4); }
     .badge.err { color: var(--red); border-color: rgba(242, 95, 92, 0.4); }
     .badge.pred { color: #f0abfc; border-color: rgba(232, 121, 249, 0.5); }
-    .badge.speed { color: #ffb703; border-color: rgba(255, 183, 3, 0.45); font-variant-numeric: tabular-nums; }
+    .badge.speed {
+      width: 100%;
+      box-sizing: border-box;
+      justify-content: center;
+      text-align: center;
+      color: #ffb703;
+      border-color: rgba(255, 183, 3, 0.45);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .badge.speed.slow { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); }
 
     .pred-only { display: none; }
     body.prediction-mode .pred-only { display: block; }
+    body.prediction-mode span.pred-only { display: inline; }
     body.prediction-mode .badge.pred-only { display: inline-flex; }
     body.prediction-mode .sim-only { display: none !important; }
+    body.prediction-mode #btnPauseSimCfg { grid-column: span 2; }
 
     /* Slide-over Aircraft Configuration Pane */
     .config-pane {
       position: absolute;
-      top: 12px;
-      right: 12px;
-      bottom: 12px;
+      top: 56px;
+      right: 14px;
       width: 340px;
+      height: auto;
+      max-height: calc(100% - 68px);
       background: rgba(22, 29, 41, 0.96);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -167,6 +357,11 @@
       flex-direction: column;
       gap: 14px;
     }
+    .config-params {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
     .param-group-title {
       font-size: 11px;
       text-transform: uppercase;
@@ -179,6 +374,12 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
+    }
+    .trail-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+      align-items: end;
     }
     .param-field {
       display: flex;
@@ -308,13 +509,15 @@
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 34px;
     }
     .sidebar-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
     }
     h1 {
       font-size: 15px;
@@ -331,12 +534,15 @@
     .control-group {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 12px;
+    }
+    .sidebar .control-group {
+      gap: 18px;
     }
     .slider-row {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 5px;
     }
     .slider-header {
       display: flex;
@@ -349,11 +555,66 @@
       font-weight: 600;
     }
     input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
       width: 100%;
-      height: 16px;
+      height: 18px;
       margin: 0;
-      accent-color: var(--accent);
+      background: transparent;
       cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(
+        to right,
+        var(--border) 0%,
+        var(--border) var(--fill-start, 0%),
+        var(--accent) var(--fill-start, 0%),
+        var(--accent) var(--fill-end, 0%),
+        var(--border) var(--fill-end, 0%),
+        var(--border) 100%
+      );
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 6px;
+      height: 18px;
+      margin-top: -7px;
+      border-radius: 2px;
+      background: var(--accent);
+      border: 1px solid #8cc0ff;
+      transition: background 0.12s, transform 0.12s;
+    }
+    input[type="range"]:hover::-webkit-slider-thumb {
+      background: #67a6f0;
+      transform: scaleY(1.06);
+    }
+    input[type="range"]::-moz-range-track {
+      height: 4px;
+      border-radius: 2px;
+      background: linear-gradient(
+        to right,
+        var(--border) 0%,
+        var(--border) var(--fill-start, 0%),
+        var(--accent) var(--fill-start, 0%),
+        var(--accent) var(--fill-end, 0%),
+        var(--border) var(--fill-end, 0%),
+        var(--border) 100%
+      );
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 6px;
+      height: 18px;
+      border-radius: 2px;
+      background: var(--accent);
+      border: 1px solid #8cc0ff;
+      transition: background 0.12s, transform 0.12s;
+    }
+    input[type="range"]:hover::-moz-range-thumb {
+      background: #67a6f0;
+      transform: scaleY(1.06);
     }
     .slider-with-trim {
       display: flex;
@@ -456,7 +717,6 @@
       gap: 6px 8px;
       font-size: 11.5px;
       color: var(--muted);
-      margin-bottom: 10px;
     }
     .pred-checks label {
       display: flex;
@@ -509,6 +769,9 @@
       font-variant-numeric: tabular-nums;
       margin-top: 2px;
     }
+    .sidebar-bottom {
+      margin-top: auto;
+    }
     .keys {
       font-size: 11.5px;
       color: var(--muted);
@@ -533,17 +796,110 @@
   <div class="viewport">
     <canvas id="view3d"></canvas>
     <div class="hud-overlay">
-      <div id="statusBadge" class="badge">Connecting...</div>
-      <div id="predBadge" class="badge pred pred-only">Prediction Mode (View-Only)</div>
-      <div id="speedBadge" class="badge speed" style="display:none;">Speed: 1×</div>
-      <div id="camBadge" class="badge">Camera: Follow (Drag to Orbit, Scroll to Zoom)</div>
+      <div id="predBadge" class="badge pred" style="display:none;">View-Only</div>
     </div>
-    <div class="hud-bottom-left">
-      <div id="coordBadge" class="badge coords">X: 0.0 m &nbsp; Y: 0.0 m &nbsp; Z: 0.0 m</div>
-      <div id="landingBadge" class="badge landing" style="display:none;"></div>
+    <div class="hud-bottom">
+      <div class="hud-bottom-left">
+        <div class="hud-time-stack">
+          <div id="speedBadge" class="badge speed" style="display:none;">Speed: 1×</div>
+          <div class="hud-time-row">
+            <button
+              id="btnHudPauseReset"
+              type="button"
+              class="hud-round-btn"
+              aria-label="Pause (hold to reset)"
+              title="Click to Pause / Resume · Hold to Reset"
+            >
+              <svg class="hold-ring" viewBox="0 0 36 36" aria-hidden="true">
+                <circle id="hudResetRing" cx="18" cy="18" r="16" />
+              </svg>
+              <svg id="iconHudPause" class="round-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+              </svg>
+              <svg id="iconHudPlay" class="round-icon" viewBox="0 0 24 24" fill="currentColor" style="display:none;" aria-hidden="true">
+                <path d="M7 4.5v15l12-7.5z" />
+              </svg>
+              <svg id="iconHudReset" class="round-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:none;" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+            </button>
+            <div id="tTime" class="badge coords">T: 0.0 s</div>
+          </div>
+        </div>
+        <div id="coordBadge" class="badge coords">X: 0.0 m &nbsp; Y: 0.0 m &nbsp; Z: 0.0 m</div>
+      </div>
+      <div class="hud-bottom-center">
+        <div id="landingBadge" class="badge landing" style="display:none;"></div>
+        <div class="hud-instruments" aria-label="Attitude and Heading Indicators">
+          <canvas id="instrumentCanvas"></canvas>
+        </div>
+      </div>
+      <div></div>
     </div>
-    <div class="hud-top-right" aria-label="Attitude and Heading Indicators">
-      <canvas id="instrumentCanvas"></canvas>
+    <div class="hud-top-right">
+      <button
+        id="btnCamera"
+        type="button"
+        class="hud-icon-btn"
+        aria-label="Camera: Follow (click to switch to Free)"
+        title="Camera: Follow — Drag to Orbit, Scroll to Zoom (Click to switch to Free)"
+      >
+        <svg id="iconCamFollow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="7" />
+          <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
+          <line x1="12" y1="2" x2="12" y2="5" />
+          <line x1="12" y1="19" x2="12" y2="22" />
+          <line x1="2" y1="12" x2="5" y2="12" />
+          <line x1="19" y1="12" x2="22" y2="12" />
+        </svg>
+        <svg id="iconCamFree" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;" aria-hidden="true">
+          <path d="M5 9l-3 3 3 3" />
+          <path d="M9 5l3-3 3 3" />
+          <path d="M15 19l-3 3-3-3" />
+          <path d="M19 9l3 3-3 3" />
+          <line x1="2" y1="12" x2="22" y2="12" />
+          <line x1="12" y1="2" x2="12" y2="22" />
+        </svg>
+      </button>
+      <button
+        id="btnHudPathConfig"
+        type="button"
+        class="hud-icon-btn"
+        aria-label="Trajectory & Path"
+        title="Trajectory & Path"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 18C6 6 18 18 20 6" />
+          <circle cx="4" cy="18" r="2" fill="currentColor" stroke="none" />
+          <circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none" />
+          <circle cx="20" cy="6" r="2" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+      <button
+        id="btnHudPlaneConfig"
+        type="button"
+        class="hud-icon-btn sim-only"
+        aria-label="Plane Config"
+        title="Plane Config"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
+        </svg>
+      </button>
+      <button
+        id="btnHudSimConfig"
+        type="button"
+        class="hud-icon-btn"
+        aria-label="Sim Config"
+        title="Sim Config"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
     </div>
 
     <section id="configPane" class="config-pane" aria-label="Aircraft Configuration">
@@ -554,74 +910,149 @@
           <button id="btnCloseConfig" class="small" title="Close">&times;</button>
         </div>
       </div>
-      <div id="configBody" class="config-body"></div>
+      <div class="config-body">
+        <div class="btn-grid">
+          <button id="btnSaveState" type="button">Save State</button>
+          <button id="btnLoadState" type="button">Load State</button>
+        </div>
+        <div id="configBody" class="config-params"></div>
+      </div>
     </section>
 
-    <section id="pathPane" class="config-pane" aria-label="Guide Path Configuration">
+    <section id="simConfigPane" class="config-pane" aria-label="Simulation Configuration">
       <div class="config-header">
-        <h2>Guide Path</h2>
+        <h2><span class="sim-only">Simulation Config</span><span class="pred-only">Playback Config</span></h2>
         <div class="config-actions">
-          <button id="btnSamplePath" class="small">Sample</button>
-          <button id="btnClearPath" class="small">Clear</button>
+          <button id="btnCloseSimConfig" class="small" title="Close">&times;</button>
+        </div>
+      </div>
+      <div class="config-body">
+        <div>
+          <div class="param-group-title"><span class="sim-only">Simulation Control</span><span class="pred-only">Playback Control</span></div>
+          <div class="control-group">
+            <div class="btn-grid">
+              <button id="btnPauseSimCfg" type="button" class="primary">Pause</button>
+              <button id="btnResetSimCfg" type="button" class="sim-only">Reset Sim</button>
+            </div>
+            <div class="speed-bar" role="group" aria-label="Simulation speed">
+              <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
+              <button type="button" class="speed-btn" data-speed="0.5">0.5×</button>
+              <button type="button" class="speed-btn active" data-speed="1">1×</button>
+              <button type="button" class="speed-btn" data-speed="2">2×</button>
+              <button type="button" class="speed-btn" data-speed="4">4×</button>
+              <button type="button" class="speed-btn" data-speed="8">8×</button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="param-group-title"><span class="sim-only">Session Recording &amp; Replay</span><span class="pred-only">Session Replay</span></div>
+          <div class="session-controls">
+            <div class="session-save-row sim-only">
+              <input id="inpSessionNameSimCfg" type="text" placeholder="Session name (optional)" aria-label="Session name" />
+              <button id="btnSaveSessionSimCfg" type="button" class="small">Save Session</button>
+            </div>
+            <div class="session-replay-row">
+              <select id="selSessionSimCfg" aria-label="Saved sessions"></select>
+              <button id="btnReplaySessionSimCfg" type="button" class="small primary">Replay</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="pathPane" class="config-pane" aria-label="Trajectory and Path Configuration">
+      <div class="config-header">
+        <h2><span class="sim-only">Trajectory &amp; Path</span><span class="pred-only">Trajectory &amp; Prediction</span></h2>
+        <div class="config-actions">
           <button id="btnClosePath" class="small" title="Close">&times;</button>
         </div>
       </div>
       <div class="config-body">
-        <div class="path-toolbar">
-          <label><input id="chkShowPath" type="checkbox" checked /> Show in 3D</label>
-          <label>Spline
-            <select id="selPathMethod">
-              <option value="pchip" selected>PCHIP</option>
-              <option value="cubic">Cubic</option>
+        <div>
+          <div class="param-group-title">Trajectory Strip</div>
+          <div class="trail-grid">
+            <div class="param-field">
+              <label for="trailModePathCfg">Permanence</label>
+              <select id="trailModePathCfg">
+                <option value="distance">Distance (m)</option>
+                <option value="time">Time (s)</option>
+                <option value="unlimited">Unlimited</option>
+              </select>
+            </div>
+            <div class="param-field">
+              <label id="lblTrailLimitPathCfg" for="trailLimitPathCfg">Max Distance (m)</label>
+              <input id="trailLimitPathCfg" type="number" min="1" step="any" />
+            </div>
+            <button id="btnClearPathCfg" type="button">Clear</button>
+          </div>
+        </div>
+        <div class="pred-only">
+          <div class="param-group-title">Prediction Display</div>
+          <div class="pred-opts-row">
+            <span>Confidence Envelope</span>
+            <select id="selPredSigma" aria-label="Confidence sigma scale">
+              <option value="1">1σ</option>
+              <option value="2" selected>2σ</option>
+              <option value="3">3σ</option>
             </select>
-          </label>
+          </div>
+          <div class="pred-checks">
+            <label><input id="chkPredTube" type="checkbox" checked /> Uncertainty Tube</label>
+            <label><input id="chkPredEllipsoid" type="checkbox" checked /> 3D Ellipsoid</label>
+            <label><input id="chkPredConnector" type="checkbox" checked /> Error Vector</label>
+            <label><input id="chkPredGhostFull" type="checkbox" /> Full Preview</label>
+          </div>
         </div>
-        <div class="path-sample-bar">
-          <label>Points
-            <input id="inpSamplePoints" type="number" min="2" max="50" step="1" value="10" />
-          </label>
-          <label>Smooth
-            <input id="inpSampleSmooth" type="number" min="0" max="20" step="1" value="2" />
-          </label>
-          <button id="btnSampleTrail" type="button" class="small">Sample Trail</button>
+        <div class="control-group sim-only">
+          <div class="path-toolbar">
+            <div class="param-group-title" style="margin-bottom:0;">Guide Path</div>
+            <div class="config-actions">
+              <button id="btnSamplePath" class="small">Sample</button>
+              <button id="btnClearPath" class="small">Clear</button>
+            </div>
+          </div>
+          <div class="path-toolbar">
+            <label><input id="chkShowPath" type="checkbox" checked /> Show in 3D</label>
+            <label>Spline
+              <select id="selPathMethod">
+                <option value="pchip" selected>PCHIP</option>
+                <option value="cubic">Cubic</option>
+              </select>
+            </label>
+          </div>
+          <div class="path-sample-bar">
+            <label>Points
+              <input id="inpSamplePoints" type="number" min="2" max="50" step="1" value="10" />
+            </label>
+            <label>Smooth
+              <input id="inpSampleSmooth" type="number" min="0" max="20" step="1" value="2" />
+            </label>
+            <button id="btnSampleTrail" type="button" class="small">Sample Trail</button>
+          </div>
+          <div class="path-col-headers">
+            <span>X (East)</span>
+            <span>Y (North)</span>
+            <span>Z (Alt)</span>
+            <span></span>
+          </div>
+          <div id="pathRows" class="path-rows"></div>
+          <button id="btnAddPathPoint" type="button">+ Add Point</button>
         </div>
-        <div class="path-col-headers">
-          <span>X (East)</span>
-          <span>Y (North)</span>
-          <span>Z (Alt)</span>
-          <span></span>
-        </div>
-        <div id="pathRows" class="path-rows"></div>
-        <button id="btnAddPathPoint" type="button">+ Add Point</button>
       </div>
     </section>
   </div>
 
   <aside class="sidebar">
     <div class="sidebar-header">
-      <h1>Flight Sim</h1>
-      <div class="config-actions sim-only">
-        <button id="btnTogglePath" class="small">Path</button>
-        <button id="btnToggleConfig" class="small">Config</button>
+      <h1>Plane Synth</h1>
+      <div class="config-actions">
+        <div id="statusBadge" class="badge">Connecting...</div>
+        <button id="btnTogglePath" class="small sim-only" style="display:none;">Path</button>
       </div>
     </div>
 
     <div id="predPanel" class="pred-only">
-      <div class="section-title">Trajectory Prediction (View-Only)</div>
-      <div class="pred-opts-row">
-        <span>Confidence Envelope</span>
-        <select id="selPredSigma" aria-label="Confidence sigma scale">
-          <option value="1">1σ</option>
-          <option value="2" selected>2σ</option>
-          <option value="3">3σ</option>
-        </select>
-      </div>
-      <div class="pred-checks">
-        <label><input id="chkPredTube" type="checkbox" checked /> Uncertainty Tube</label>
-        <label><input id="chkPredEllipsoid" type="checkbox" checked /> 3D Ellipsoid</label>
-        <label><input id="chkPredConnector" type="checkbox" checked /> Error Vector</label>
-        <label><input id="chkPredGhostFull" type="checkbox" /> Full Preview</label>
-      </div>
+      <div class="section-title">Prediction Error</div>
       <div class="telem-grid">
         <div class="telem-card"><div class="telem-label">3D Pos Error</div><div id="pErr3d" class="telem-value">--</div></div>
         <div class="telem-card"><div class="telem-label">Horiz / Vert</div><div id="pErrHV" class="telem-value">--</div></div>
@@ -634,7 +1065,7 @@
     </div>
 
     <div class="sim-only">
-      <div class="section-title">Flight Controls (Springy Surfaces)</div>
+      <div class="section-title">Flight Controls</div>
       <div class="control-group">
         <div class="slider-row">
           <div class="slider-header"><span>Thrust (Persistent)</span><span id="valThrust" class="slider-val">0%</span></div>
@@ -679,67 +1110,11 @@
       </div>
     </div>
 
-    <div class="btn-grid">
-      <button id="btnPause" class="primary">Pause</button>
-      <button id="btnCenter" class="sim-only">Center Surfaces</button>
-      <button id="btnReset" class="sim-only">Reset Sim</button>
-      <button id="btnClear">Clear Trail</button>
-      <button id="btnSaveState" class="sim-only">Save State</button>
-      <button id="btnLoadState" class="sim-only">Load State</button>
-      <button id="btnCamera" class="wide">Switch to Free Camera</button>
-    </div>
-
-    <div>
-      <div class="section-title">Simulation Speed</div>
-      <div class="speed-bar" role="group" aria-label="Simulation speed">
-        <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
-        <button type="button" class="speed-btn" data-speed="0.5">0.5×</button>
-        <button type="button" class="speed-btn active" data-speed="1">1×</button>
-        <button type="button" class="speed-btn" data-speed="2">2×</button>
-        <button type="button" class="speed-btn" data-speed="4">4×</button>
-        <button type="button" class="speed-btn" data-speed="8">8×</button>
-      </div>
-    </div>
-
-    <div>
-      <div class="section-title">Trajectory Strip</div>
-      <div class="param-grid">
-        <div class="param-field">
-          <label for="trailMode">Permanence</label>
-          <select id="trailMode">
-            <option value="distance">Distance (m)</option>
-            <option value="time">Time (s)</option>
-            <option value="unlimited">Unlimited</option>
-          </select>
-        </div>
-        <div class="param-field">
-          <label id="lblTrailLimit" for="trailLimit">Max Distance (m)</label>
-          <input id="trailLimit" type="number" min="1" step="any" />
-        </div>
-      </div>
-    </div>
-
-    <div>
-      <div class="section-title">Session Recording &amp; Replay</div>
-      <div class="session-controls">
-        <div class="session-save-row sim-only">
-          <input id="inpSessionName" type="text" placeholder="Session name (optional)" aria-label="Session name" />
-          <button id="btnSaveSession" type="button" class="small">Save Session</button>
-        </div>
-        <div class="session-replay-row">
-          <select id="selSession" aria-label="Saved sessions"></select>
-          <button id="btnReplaySession" type="button" class="small primary">Replay</button>
-        </div>
-      </div>
-    </div>
-
     <div>
       <div class="section-title">Live Telemetry</div>
       <div class="telem-grid">
-        <div class="telem-card"><div class="telem-label">Time</div><div id="tTime" class="telem-value">0.0 s</div></div>
         <div class="telem-card"><div class="telem-label">Airspeed</div><div id="tSpeed" class="telem-value">0.0 m/s</div></div>
         <div class="telem-card"><div class="telem-label">Altitude</div><div id="tAlt" class="telem-value">0.0 m</div></div>
-        <div class="telem-card"><div class="telem-label">Heading</div><div id="tYaw" class="telem-value">0.0°</div></div>
         <div class="telem-card"><div class="telem-label">Roll</div><div id="tRoll" class="telem-value">0.0°</div></div>
         <div class="telem-card"><div class="telem-label">Pitch</div><div id="tPitch" class="telem-value">0.0°</div></div>
         <div class="telem-card"><div class="telem-label">AoA (α)</div><div id="tAlpha" class="telem-value">0.0°</div></div>
@@ -747,7 +1122,7 @@
       </div>
     </div>
 
-    <div class="sim-only">
+    <div class="sim-only sidebar-bottom">
       <div class="section-title">Keyboard Controls</div>
       <div class="keys">
         <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Elevator (spring)<br />
@@ -757,7 +1132,7 @@
         <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×
       </div>
     </div>
-    <div class="pred-only">
+    <div class="pred-only sidebar-bottom">
       <div class="section-title">Playback Controls</div>
       <div class="keys">
         <kbd>Space</kbd> Play / Pause &nbsp;·&nbsp; <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×<br />
@@ -784,7 +1159,6 @@
   const INST_SCALE = 0.9;
 
   const statusBadge = document.getElementById("statusBadge");
-  const camBadge = document.getElementById("camBadge");
   const coordBadge = document.getElementById("coordBadge");
   const landingBadge = document.getElementById("landingBadge");
 
@@ -804,19 +1178,44 @@
   };
 
   const btnPause = document.getElementById("btnPause");
-  const btnCenter = document.getElementById("btnCenter");
+  const btnPauseSimCfg = document.getElementById("btnPauseSimCfg");
+  const pauseBtns = [btnPause, btnPauseSimCfg].filter(Boolean);
+  const btnHudPauseReset = document.getElementById("btnHudPauseReset");
+  const hudResetRing = document.getElementById("hudResetRing");
+  const iconHudPause = document.getElementById("iconHudPause");
+  const iconHudPlay = document.getElementById("iconHudPlay");
+  const iconHudReset = document.getElementById("iconHudReset");
   const btnReset = document.getElementById("btnReset");
+  const btnResetSimCfg = document.getElementById("btnResetSimCfg");
+  const resetBtns = [btnReset, btnResetSimCfg].filter(Boolean);
   const btnClear = document.getElementById("btnClear");
+  const btnClearPathCfg = document.getElementById("btnClearPathCfg");
+  const clearTrailBtns = [btnClear, btnClearPathCfg].filter(Boolean);
   const btnSaveState = document.getElementById("btnSaveState");
   const btnLoadState = document.getElementById("btnLoadState");
   const btnCamera = document.getElementById("btnCamera");
+  const iconCamFollow = document.getElementById("iconCamFollow");
+  const iconCamFree = document.getElementById("iconCamFree");
+  const btnHudPlaneConfig = document.getElementById("btnHudPlaneConfig");
+  const btnHudSimConfig = document.getElementById("btnHudSimConfig");
+  const btnHudPathConfig = document.getElementById("btnHudPathConfig");
+  const simConfigPane = document.getElementById("simConfigPane");
+  const btnCloseSimConfig = document.getElementById("btnCloseSimConfig");
   const speedBadge = document.getElementById("speedBadge");
   const speedBtns = Array.from(document.querySelectorAll(".speed-btn"));
   const SPEED_PRESETS = [0.25, 0.5, 1, 2, 4, 8];
   const inpSessionName = document.getElementById("inpSessionName");
+  const inpSessionNameSimCfg = document.getElementById("inpSessionNameSimCfg");
+  const sessionNameInputs = [inpSessionName, inpSessionNameSimCfg].filter(Boolean);
   const btnSaveSession = document.getElementById("btnSaveSession");
+  const btnSaveSessionSimCfg = document.getElementById("btnSaveSessionSimCfg");
+  const saveSessionBtns = [btnSaveSession, btnSaveSessionSimCfg].filter(Boolean);
   const selSession = document.getElementById("selSession");
+  const selSessionSimCfg = document.getElementById("selSessionSimCfg");
+  const sessionSelects = [selSession, selSessionSimCfg].filter(Boolean);
   const btnReplaySession = document.getElementById("btnReplaySession");
+  const btnReplaySessionSimCfg = document.getElementById("btnReplaySessionSimCfg");
+  const replaySessionBtns = [btnReplaySession, btnReplaySessionSimCfg].filter(Boolean);
   const predBadge = document.getElementById("predBadge");
   const selPredSigma = document.getElementById("selPredSigma");
   const chkPredTube = document.getElementById("chkPredTube");
@@ -854,7 +1253,6 @@
   const elTime = document.getElementById("tTime");
   const elSpeed = document.getElementById("tSpeed");
   const elAlt = document.getElementById("tAlt");
-  const elYaw = document.getElementById("tYaw");
   const elRoll = document.getElementById("tRoll");
   const elPitch = document.getElementById("tPitch");
   const elAlpha = document.getElementById("tAlpha");
@@ -923,11 +1321,26 @@
     },
   };
 
+  function updateSliderFill(el, value, centered) {
+    if (!el) return;
+    const min = centered ? -100 : 0;
+    const max = 100;
+    const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+    const start = centered ? Math.min(50, pct) : 0;
+    const end = centered ? Math.max(50, pct) : pct;
+    el.style.setProperty("--fill-start", `${start}%`);
+    el.style.setProperty("--fill-end", `${end}%`);
+  }
+
   function syncSliderUI() {
     slThrust.value = Math.round(ctrl.thrust);
     slElevator.value = Math.round(ctrl.elevator);
     slAileron.value = Math.round(ctrl.aileron);
     slRudder.value = Math.round(ctrl.rudder);
+    updateSliderFill(slThrust, ctrl.thrust, false);
+    updateSliderFill(slElevator, ctrl.elevator, true);
+    updateSliderFill(slAileron, ctrl.aileron, true);
+    updateSliderFill(slRudder, ctrl.rudder, true);
     valThrust.textContent = `${Math.round(ctrl.thrust)}%`;
     valElevator.textContent = `${Math.round(ctrl.elevator)}%`;
     valAileron.textContent = `${Math.round(ctrl.aileron)}%`;
@@ -991,6 +1404,28 @@
 
   function isSpeedControlDisabled() {
     return state.viewOnly && !state.replaying;
+  }
+
+  function syncViewOnlyBadge() {
+    if (!predBadge) return;
+    predBadge.textContent = "View-Only";
+    predBadge.style.display = (state.viewOnly || state.replaying) ? "inline-flex" : "none";
+  }
+
+  function syncPauseUI() {
+    const label = state.paused ? "Resume" : "Pause";
+    for (const btn of pauseBtns) btn.textContent = label;
+    if (btnHudPauseReset && !btnHudPauseReset.classList.contains("holding") && !btnHudPauseReset.classList.contains("did-reset")) {
+      if (iconHudPause) iconHudPause.style.display = state.paused ? "none" : "block";
+      if (iconHudPlay) iconHudPlay.style.display = state.paused ? "block" : "none";
+      if (iconHudReset) iconHudReset.style.display = "none";
+    }
+    if (btnHudPauseReset) {
+      const action = state.paused ? "Resume" : "Pause";
+      const holdAction = state.viewOnly ? "Restart Replay" : "Reset";
+      btnHudPauseReset.setAttribute("aria-label", `${action} (hold to ${holdAction.toLowerCase()})`);
+      btnHudPauseReset.title = `Click to ${action} · Hold to ${holdAction}`;
+    }
   }
 
   function syncTimeScaleUI() {
@@ -1161,10 +1596,9 @@
       if (state.followCam) {
         state.camTarget = [sample.pos[0], sample.pos[1], sample.pos[2]];
       }
-      elTime.textContent = `${sample.t.toFixed(1)} s`;
+      elTime.textContent = `T: ${sample.t.toFixed(1)} s`;
       elSpeed.textContent = `${sample.airspeed.toFixed(1)} m/s`;
       elAlt.textContent = `${sample.altitude.toFixed(1)} m`;
-      elYaw.textContent = `${sample.yaw_deg.toFixed(1)}°`;
       elRoll.textContent = `${sample.roll_deg.toFixed(1)}°`;
       elPitch.textContent = `${sample.pitch_deg.toFixed(1)}°`;
       elAlpha.textContent = `${sample.alpha_deg.toFixed(1)}°`;
@@ -1211,8 +1645,8 @@
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "session_saved") {
-        flashButton(btnSaveSession, "Saved ✓", "Save Session");
-        if (inpSessionName) inpSessionName.value = "";
+        for (const btn of saveSessionBtns) flashButton(btn, "Saved ✓", "Save Session");
+        for (const inp of sessionNameInputs) inp.value = "";
         refreshSessionsList(msg.name);
         return;
       }
@@ -1221,7 +1655,8 @@
         state.replaying = true;
         state.timeScale = 1;
         pendingTimeScale = null;
-        btnPause.textContent = "Pause";
+        syncViewOnlyBadge();
+        syncPauseUI();
         syncTimeScaleUI();
         state.trail = [];
         state.trailArcLen = 0;
@@ -1237,7 +1672,7 @@
         if (msg.config) {
           applyLoadedConfig(msg.config, false);
         }
-        flashButton(btnReplaySession, "Replaying", "Replay");
+        for (const btn of replaySessionBtns) flashButton(btn, "Replaying", "Replay");
         return;
       }
       if (msg.type === "error") {
@@ -1246,6 +1681,9 @@
       const tel = msg;
       const wasReplaying = state.replaying;
       state.replaying = Boolean(tel.replaying);
+      if (state.replaying !== wasReplaying) {
+        syncViewOnlyBadge();
+      }
       if (tel.cmd && (state.replaying || wasReplaying)) {
         ctrl.thrust = Number(tel.cmd.thrust_pct) || 0;
         ctrl.elevator = Number(tel.cmd.elevator_pct) || 0;
@@ -1255,11 +1693,11 @@
       }
       if (wasReplaying && !state.replaying && tel.paused) {
         state.paused = true;
-        btnPause.textContent = "Resume";
+        syncPauseUI();
       }
       if (state.viewOnly && typeof tel.paused === "boolean") {
         state.paused = tel.paused;
-        btnPause.textContent = state.paused ? "Resume" : "Pause";
+        syncPauseUI();
       }
       if (typeof tel.time_scale === "number" && Number.isFinite(tel.time_scale)) {
         const nowMs = performance.now();
@@ -1350,7 +1788,8 @@
     state.replaying = false;
     state.timeScale = 1;
     pendingTimeScale = null;
-    btnPause.textContent = "Pause";
+    syncViewOnlyBadge();
+    syncPauseUI();
     syncTimeScaleUI();
     state.trail = [];
     state.trailArcLen = 0;
@@ -1389,21 +1828,199 @@
     });
   });
 
-  btnPause.addEventListener("click", () => {
-    state.paused = !state.paused;
-    btnPause.textContent = state.paused ? "Resume" : "Pause";
-    sendControls(true);
-  });
-  btnCenter.addEventListener("click", centerSurfaces);
-  btnReset.addEventListener("click", resetSim);
-  btnClear.addEventListener("click", () => {
+  function clearTrail() {
     state.trail = [];
     state.trailArcLen = 0;
     state.distSinceYawTick = 0;
     state.predTrail = [];
     state.predArcLen = 0;
     state.predDistSinceRing = 0;
-  });
+  }
+
+  function hasSelectedSession() {
+    const primarySelect = sessionSelects[0];
+    return Boolean(state.lockedSession || (primarySelect && primarySelect.value));
+  }
+
+  function togglePlayPause() {
+    if (state.viewOnly && !state.replaying) {
+      if (hasSelectedSession()) replaySelectedSession();
+      return;
+    }
+    state.paused = !state.paused;
+    syncPauseUI();
+    sendControls(true);
+  }
+
+  for (const btn of pauseBtns) {
+    btn.addEventListener("click", togglePlayPause);
+  }
+  if (btnHudPauseReset) {
+    const RING_CIRC = 2 * Math.PI * 16;
+    const HOLD_GRACE_MS = 140;
+    const HOLD_RESET_MS = 1100;
+    const CANCEL_DIAMETERS = 2.5;
+    let holdRaf = null;
+    let holdStartMs = 0;
+    let holdActive = false;
+    let holdShown = false;
+    let holdArmed = false;
+    let activePointerId = null;
+    let viewOnlyPointerId = null;
+    let resetFlashTimer = null;
+
+    function isOutsideCancelRadius(e) {
+      const rect = btnHudPauseReset.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = e.clientX - cx;
+      const dy = e.clientY - cy;
+      const maxDist = CANCEL_DIAMETERS * rect.width;
+      return dx * dx + dy * dy > maxDist * maxDist;
+    }
+
+    function resetHoldVisual() {
+      if (holdRaf !== null) {
+        cancelAnimationFrame(holdRaf);
+        holdRaf = null;
+      }
+      holdActive = false;
+      holdShown = false;
+      holdArmed = false;
+      activePointerId = null;
+      btnHudPauseReset.classList.remove("holding", "near-reset", "reset-armed");
+      if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC);
+      syncPauseUI();
+    }
+
+    function triggerResetFlash() {
+      btnHudPauseReset.classList.remove("holding", "near-reset", "reset-armed");
+      btnHudPauseReset.classList.add("did-reset");
+      if (resetFlashTimer) clearTimeout(resetFlashTimer);
+      resetFlashTimer = setTimeout(() => {
+        resetFlashTimer = null;
+        btnHudPauseReset.classList.remove("did-reset");
+        if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC);
+        syncPauseUI();
+      }, 420);
+    }
+
+    function stepHold(nowMs) {
+      if (!holdActive) return;
+      const elapsed = nowMs - holdStartMs;
+      if (elapsed < HOLD_GRACE_MS) {
+        holdRaf = requestAnimationFrame(stepHold);
+        return;
+      }
+      if (!holdShown) {
+        holdShown = true;
+        btnHudPauseReset.classList.add("holding");
+        if (iconHudPause) iconHudPause.style.display = "none";
+        if (iconHudPlay) iconHudPlay.style.display = "none";
+        if (iconHudReset) iconHudReset.style.display = "block";
+      }
+      const p = Math.min(1, (elapsed - HOLD_GRACE_MS) / HOLD_RESET_MS);
+      if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC * (1 - p));
+      btnHudPauseReset.classList.toggle("near-reset", p >= 0.7);
+      if (p >= 1) {
+        holdArmed = true;
+        holdRaf = null;
+        btnHudPauseReset.classList.add("reset-armed");
+        return;
+      }
+      holdRaf = requestAnimationFrame(stepHold);
+    }
+
+    btnHudPauseReset.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (state.viewOnly && !hasSelectedSession()) {
+        viewOnlyPointerId = e.pointerId;
+        return;
+      }
+      if (resetFlashTimer) {
+        clearTimeout(resetFlashTimer);
+        resetFlashTimer = null;
+        btnHudPauseReset.classList.remove("did-reset");
+      }
+      holdActive = true;
+      holdShown = false;
+      holdArmed = false;
+      activePointerId = e.pointerId;
+      holdStartMs = performance.now();
+      if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC);
+      holdRaf = requestAnimationFrame(stepHold);
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!holdActive || e.pointerId !== activePointerId) return;
+      if (isOutsideCancelRadius(e)) {
+        resetHoldVisual();
+      }
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (viewOnlyPointerId !== null && e.pointerId === viewOnlyPointerId) {
+        viewOnlyPointerId = null;
+        if (!isOutsideCancelRadius(e)) {
+          togglePlayPause();
+        }
+        return;
+      }
+      if (!holdActive || e.pointerId !== activePointerId) return;
+      const cancelled = isOutsideCancelRadius(e);
+      const wasArmed = holdArmed;
+      const wasShown = holdShown;
+      if (holdRaf !== null) {
+        cancelAnimationFrame(holdRaf);
+        holdRaf = null;
+      }
+      holdActive = false;
+      holdShown = false;
+      holdArmed = false;
+      activePointerId = null;
+      if (cancelled) {
+        btnHudPauseReset.classList.remove("holding", "near-reset", "reset-armed");
+        if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC);
+        syncPauseUI();
+        return;
+      }
+      if (wasArmed) {
+        if (state.viewOnly) {
+          replaySelectedSession();
+        } else {
+          resetSim();
+        }
+        triggerResetFlash();
+        return;
+      }
+      btnHudPauseReset.classList.remove("holding", "near-reset", "reset-armed");
+      if (hudResetRing) hudResetRing.style.strokeDashoffset = String(RING_CIRC);
+      if (!wasShown) {
+        togglePlayPause();
+      } else {
+        syncPauseUI();
+      }
+    });
+
+    window.addEventListener("pointercancel", (e) => {
+      if (viewOnlyPointerId === e.pointerId) viewOnlyPointerId = null;
+      if (holdActive && e.pointerId === activePointerId) resetHoldVisual();
+    });
+
+    btnHudPauseReset.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.code === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePlayPause();
+      }
+    });
+    window.addEventListener("blur", () => {
+      viewOnlyPointerId = null;
+      if (holdActive) resetHoldVisual();
+    });
+  }
+  for (const btn of resetBtns) btn.addEventListener("click", resetSim);
+  for (const btn of clearTrailBtns) btn.addEventListener("click", clearTrail);
   function wrapAnglePi(a) {
     let x = a;
     while (x > Math.PI) x -= 2 * Math.PI;
@@ -1480,10 +2097,17 @@
     } else {
       state.camYaw += planeYaw;
     }
-    btnCamera.textContent = state.followCam ? "Switch to Free Camera" : "Switch to Follow Camera";
-    camBadge.textContent = state.followCam
-      ? "Camera: Follow (Drag to Orbit, Scroll to Zoom)"
-      : "Camera: Free (Drag to Orbit, Shift+Drag to Pan, Scroll to Zoom)";
+    iconCamFollow.style.display = state.followCam ? "block" : "none";
+    iconCamFree.style.display = state.followCam ? "none" : "block";
+    btnCamera.setAttribute(
+      "aria-label",
+      state.followCam
+        ? "Camera: Follow (click to switch to Free)"
+        : "Camera: Free (click to switch to Follow)"
+    );
+    btnCamera.title = state.followCam
+      ? "Camera: Follow — Drag to Orbit, Scroll to Zoom (Click to switch to Free)"
+      : "Camera: Free — Drag to Orbit, Shift+Drag to Pan, Scroll to Zoom (Click to switch to Follow)";
   });
 
   // Aircraft Parameters Config Pane
@@ -1557,30 +2181,43 @@
   ];
 
   const paramInputs = {};
-  const selTrailMode = document.getElementById("trailMode");
-  const inpTrailLimit = document.getElementById("trailLimit");
-  const lblTrailLimit = document.getElementById("lblTrailLimit");
+  const trailModeSelects = [
+    document.getElementById("trailMode"),
+    document.getElementById("trailModePathCfg"),
+  ].filter(Boolean);
+  const trailLimitInputs = [
+    document.getElementById("trailLimit"),
+    document.getElementById("trailLimitPathCfg"),
+  ].filter(Boolean);
+  const trailLimitLabels = [
+    document.getElementById("lblTrailLimit"),
+    document.getElementById("lblTrailLimitPathCfg"),
+  ].filter(Boolean);
   let selWingConfig = null;
 
-  selTrailMode.addEventListener("change", () => {
-    state.trailMode = selTrailMode.value;
-    syncTrailConfigUI();
-    pruneTrail();
-  });
-  inpTrailLimit.addEventListener("change", () => {
-    const val = Number(inpTrailLimit.value);
-    if (!Number.isFinite(val)) {
+  for (const sel of trailModeSelects) {
+    sel.addEventListener("change", () => {
+      state.trailMode = sel.value;
       syncTrailConfigUI();
-      return;
-    }
-    if (state.trailMode === "time") {
-      state.trailTime = Math.max(0.5, val);
-    } else if (state.trailMode === "distance") {
-      state.trailDistance = Math.max(1, val);
-    }
-    syncTrailConfigUI();
-    pruneTrail();
-  });
+      pruneTrail();
+    });
+  }
+  for (const inp of trailLimitInputs) {
+    inp.addEventListener("change", () => {
+      const val = Number(inp.value);
+      if (!Number.isFinite(val)) {
+        syncTrailConfigUI();
+        return;
+      }
+      if (state.trailMode === "time") {
+        state.trailTime = Math.max(0.5, val);
+      } else if (state.trailMode === "distance") {
+        state.trailDistance = Math.max(1, val);
+      }
+      syncTrailConfigUI();
+      pruneTrail();
+    });
+  }
 
   const WING_CONFIG_PRESETS = {
     high: 0.15,
@@ -1604,23 +2241,28 @@
   }
 
   function syncTrailConfigUI() {
-    if (!selTrailMode || !inpTrailLimit || !lblTrailLimit) return;
-    selTrailMode.value = state.trailMode;
+    for (const sel of trailModeSelects) sel.value = state.trailMode;
     if (state.trailMode === "unlimited") {
-      lblTrailLimit.textContent = "Limit";
-      inpTrailLimit.value = "";
-      inpTrailLimit.placeholder = "Unlimited";
-      inpTrailLimit.disabled = true;
+      for (const lbl of trailLimitLabels) lbl.textContent = "Limit";
+      for (const inp of trailLimitInputs) {
+        inp.value = "";
+        inp.placeholder = "Unlimited";
+        inp.disabled = true;
+      }
     } else if (state.trailMode === "time") {
-      lblTrailLimit.textContent = "Max Time (s)";
-      inpTrailLimit.placeholder = "";
-      inpTrailLimit.disabled = false;
-      inpTrailLimit.value = state.trailTime;
+      for (const lbl of trailLimitLabels) lbl.textContent = "Max Time (s)";
+      for (const inp of trailLimitInputs) {
+        inp.placeholder = "";
+        inp.disabled = false;
+        inp.value = state.trailTime;
+      }
     } else {
-      lblTrailLimit.textContent = "Max Distance (m)";
-      inpTrailLimit.placeholder = "";
-      inpTrailLimit.disabled = false;
-      inpTrailLimit.value = state.trailDistance;
+      for (const lbl of trailLimitLabels) lbl.textContent = "Max Distance (m)";
+      for (const inp of trailLimitInputs) {
+        inp.placeholder = "";
+        inp.disabled = false;
+        inp.value = state.trailDistance;
+      }
     }
   }
 
@@ -1754,19 +2396,135 @@
     }
   }
 
-  btnToggleConfig.addEventListener("click", () => {
-    const opening = !configPane.classList.contains("open");
-    if (opening) {
-      pathPane.classList.remove("open");
-      btnTogglePath.classList.remove("primary");
+  const viewportEl = document.querySelector(".viewport");
+  const hudTopRightEl = document.querySelector(".hud-top-right");
+  let activeSidePane = null;
+  let paneOpenedByHover = false;
+  let simHoverArmed = true;
+  let simHoverCloseTimer = null;
+
+  function clearSimHoverCloseTimer() {
+    if (simHoverCloseTimer !== null) {
+      clearTimeout(simHoverCloseTimer);
+      simHoverCloseTimer = null;
     }
-    configPane.classList.toggle("open", opening);
-    btnToggleConfig.classList.toggle("primary", opening);
+  }
+
+  function openSidePane(target, { byHover = false } = {}) {
+    clearSimHoverCloseTimer();
+    const wasOpen = activeSidePane !== null;
+    activeSidePane = target;
+    paneOpenedByHover = target !== null && byHover;
+    if (target === null && wasOpen && !byHover) {
+      simHoverArmed = false;
+    }
+    const planeOpen = target === "plane";
+    const simOpen = target === "sim";
+    const pathOpen = target === "path";
+    configPane.classList.toggle("open", planeOpen);
+    if (simConfigPane) simConfigPane.classList.toggle("open", simOpen);
+    pathPane.classList.toggle("open", pathOpen);
+    if (btnToggleConfig) btnToggleConfig.classList.toggle("primary", planeOpen);
+    if (btnHudPlaneConfig) btnHudPlaneConfig.classList.toggle("active", planeOpen);
+    if (btnHudSimConfig) btnHudSimConfig.classList.toggle("active", simOpen);
+    if (btnTogglePath) btnTogglePath.classList.toggle("primary", pathOpen);
+    if (btnHudPathConfig) btnHudPathConfig.classList.toggle("active", pathOpen);
+  }
+
+  function isPointInRect(el, x, y) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  function getHoveredHudPaneButton(x, y) {
+    if (isPointInRect(btnHudPathConfig, x, y)) return "path";
+    if (isPointInRect(btnHudPlaneConfig, x, y)) return "plane";
+    if (isPointInRect(btnHudSimConfig, x, y)) return "sim";
+    return null;
+  }
+
+  function isInSimHoverTrigger(x, y) {
+    if (!viewportEl || !hudTopRightEl || !btnCamera) return false;
+    const vpRect = viewportEl.getBoundingClientRect();
+    const topRect = hudTopRightEl.getBoundingClientRect();
+    const camRect = btnCamera.getBoundingClientRect();
+    const rowH = Math.max(camRect.height || 36, 1);
+    return x > camRect.right && x <= vpRect.right && y >= vpRect.top && y <= topRect.top + 3 * rowH;
+  }
+
+  function getActivePaneEl() {
+    if (activeSidePane === "plane") return configPane;
+    if (activeSidePane === "sim") return simConfigPane;
+    if (activeSidePane === "path") return pathPane;
+    return null;
+  }
+
+  window.addEventListener("pointermove", (e) => {
+    if (!simConfigPane) return;
+    const x = e.clientX;
+    const y = e.clientY;
+    const inTrigger = isInSimHoverTrigger(x, y);
+    if (!inTrigger) {
+      simHoverArmed = true;
+    }
+    const hoveredBtnTarget = getHoveredHudPaneButton(x, y);
+    if (activeSidePane === null) {
+      if (inTrigger && simHoverArmed) {
+        openSidePane(hoveredBtnTarget || "sim", { byHover: true });
+      }
+      return;
+    }
+    if (paneOpenedByHover) {
+      if (hoveredBtnTarget && hoveredBtnTarget !== activeSidePane) {
+        openSidePane(hoveredBtnTarget, { byHover: true });
+        return;
+      }
+      if (isPointInRect(getActivePaneEl(), x, y) || inTrigger) {
+        clearSimHoverCloseTimer();
+      } else if (simHoverCloseTimer === null) {
+        simHoverCloseTimer = setTimeout(() => {
+          simHoverCloseTimer = null;
+          if (activeSidePane !== null && paneOpenedByHover) {
+            openSidePane(null, { byHover: true });
+          }
+        }, 110);
+      }
+    }
   });
-  btnCloseConfig.addEventListener("click", () => {
-    configPane.classList.remove("open");
-    btnToggleConfig.classList.remove("primary");
+  document.addEventListener("mouseleave", () => {
+    simHoverArmed = true;
+    if (activeSidePane !== null && paneOpenedByHover) {
+      clearSimHoverCloseTimer();
+      openSidePane(null, { byHover: true });
+    }
   });
+
+  function handleHudPaneClick(target) {
+    if (activeSidePane === target && paneOpenedByHover) {
+      paneOpenedByHover = false;
+      clearSimHoverCloseTimer();
+      return;
+    }
+    openSidePane(activeSidePane === target ? null : target);
+  }
+
+  if (btnToggleConfig) {
+    btnToggleConfig.addEventListener("click", () => {
+      openSidePane(activeSidePane === "plane" ? null : "plane");
+    });
+  }
+  if (btnHudPlaneConfig) {
+    btnHudPlaneConfig.addEventListener("click", () => handleHudPaneClick("plane"));
+  }
+  if (btnHudSimConfig) {
+    btnHudSimConfig.addEventListener("click", () => handleHudPaneClick("sim"));
+  }
+  if (btnHudPathConfig) {
+    btnHudPathConfig.addEventListener("click", () => handleHudPaneClick("path"));
+  }
+  btnCloseConfig.addEventListener("click", () => openSidePane(null));
+  if (btnCloseSimConfig) btnCloseSimConfig.addEventListener("click", () => openSidePane(null));
   btnResetParams.addEventListener("click", async () => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ reset_params: true }));
@@ -1848,18 +2606,9 @@
   }
 
   btnTogglePath.addEventListener("click", () => {
-    const opening = !pathPane.classList.contains("open");
-    if (opening) {
-      configPane.classList.remove("open");
-      btnToggleConfig.classList.remove("primary");
-    }
-    pathPane.classList.toggle("open", opening);
-    btnTogglePath.classList.toggle("primary", opening);
+    openSidePane(pathPane.classList.contains("open") ? null : "path");
   });
-  btnClosePath.addEventListener("click", () => {
-    pathPane.classList.remove("open");
-    btnTogglePath.classList.remove("primary");
-  });
+  btnClosePath.addEventListener("click", () => openSidePane(null));
   btnAddPathPoint.addEventListener("click", () => {
     const last = state.guidePoints[state.guidePoints.length - 1];
     const next = last ? [last[0] + 100, last[1], last[2]] : [0, 0, 10];
@@ -2023,44 +2772,57 @@
       if (!resp.ok) return;
       const data = await resp.json();
       const list = Array.isArray(data.sessions) ? data.sessions : [];
-      selSession.innerHTML = "";
-      if (list.length === 0) {
-        const opt = document.createElement("option");
-        opt.value = "";
-        opt.textContent = "No saved sessions";
-        selSession.appendChild(opt);
-        return;
-      }
-      if (state.lockedSession) {
-        selSession.innerHTML = "";
-        const opt = document.createElement("option");
-        opt.value = state.lockedSession;
-        opt.textContent = state.lockedSession;
-        selSession.appendChild(opt);
-        selSession.value = state.lockedSession;
-        selSession.disabled = true;
-        return;
-      }
-      for (const name of list) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        selSession.appendChild(opt);
-      }
-      if (selectName && list.includes(selectName)) {
-        selSession.value = selectName;
+      for (const sel of sessionSelects) {
+        sel.innerHTML = "";
+        if (list.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No saved sessions";
+          sel.appendChild(opt);
+          continue;
+        }
+        if (state.lockedSession) {
+          const opt = document.createElement("option");
+          opt.value = state.lockedSession;
+          opt.textContent = state.lockedSession;
+          sel.appendChild(opt);
+          sel.value = state.lockedSession;
+          sel.disabled = true;
+          continue;
+        }
+        for (const name of list) {
+          const opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          sel.appendChild(opt);
+        }
+        if (selectName && list.includes(selectName)) {
+          sel.value = selectName;
+        }
       }
     } catch (_) {
       // ignore transient errors
     }
   }
 
-  btnSaveSession.addEventListener("click", () => {
+  for (const sel of sessionSelects) {
+    sel.addEventListener("change", () => {
+      for (const other of sessionSelects) {
+        if (other !== sel) other.value = sel.value;
+      }
+    });
+  }
+
+  function saveCurrentSession() {
     if (state.viewOnly || !ws || ws.readyState !== WebSocket.OPEN) return;
-    const rawName = inpSessionName ? inpSessionName.value.trim() : "";
+    const primaryNameInput = sessionNameInputs[0];
+    const primarySelect = sessionSelects[0];
+    const rawName = primaryNameInput ? primaryNameInput.value.trim() : "";
     if (rawName) {
       const cleanName = rawName.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-      const existing = Array.from(selSession.options).map((o) => o.value).filter(Boolean);
+      const existing = primarySelect
+        ? Array.from(primarySelect.options).map((o) => o.value).filter(Boolean)
+        : [];
       if (cleanName && existing.includes(cleanName)) {
         if (!window.confirm(`Session "${cleanName}" already exists. Overwrite it?`)) {
           return;
@@ -2077,22 +2839,32 @@
         visible: state.showGuidePath,
       },
     }));
-  });
+  }
 
-  if (inpSessionName) {
-    inpSessionName.addEventListener("keydown", (e) => {
+  for (const btn of saveSessionBtns) btn.addEventListener("click", saveCurrentSession);
+
+  for (const inp of sessionNameInputs) {
+    inp.addEventListener("input", () => {
+      for (const other of sessionNameInputs) {
+        if (other !== inp) other.value = inp.value;
+      }
+    });
+    inp.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        btnSaveSession.click();
+        saveCurrentSession();
       }
     });
   }
 
-  btnReplaySession.addEventListener("click", () => {
-    const name = state.lockedSession || selSession.value;
+  function replaySelectedSession() {
+    const primarySelect = sessionSelects[0];
+    const name = state.lockedSession || (primarySelect ? primarySelect.value : "");
     if (!name || !ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ replay_session: name }));
-  });
+  }
+
+  for (const btn of replaySessionBtns) btn.addEventListener("click", replaySelectedSession);
 
   if (selPredSigma) {
     selPredSigma.addEventListener("change", () => {
@@ -2123,20 +2895,28 @@
       state.prediction = data.prediction;
       state.lockedSession = data.locked_session || null;
       document.body.classList.add("prediction-mode");
-      if (predBadge) {
-        const sessTxt = state.lockedSession ? ` · ${state.lockedSession}` : "";
-        predBadge.textContent = `Prediction: ${data.file || "loaded"}${sessTxt} (View-Only)`;
+      syncViewOnlyBadge();
+      if (btnHudPathConfig) {
+        btnHudPathConfig.title = "Trajectory & Prediction";
+        btnHudPathConfig.setAttribute("aria-label", "Trajectory & Prediction");
+      }
+      if (btnHudSimConfig) {
+        btnHudSimConfig.title = "Playback & Session";
+        btnHudSimConfig.setAttribute("aria-label", "Playback & Session");
       }
       state.trailMode = "unlimited";
       syncTrailConfigUI();
+      syncPauseUI();
       if (state.lockedSession) {
-        selSession.innerHTML = "";
-        const opt = document.createElement("option");
-        opt.value = state.lockedSession;
-        opt.textContent = state.lockedSession;
-        selSession.appendChild(opt);
-        selSession.value = state.lockedSession;
-        selSession.disabled = true;
+        for (const sel of sessionSelects) {
+          sel.innerHTML = "";
+          const opt = document.createElement("option");
+          opt.value = state.lockedSession;
+          opt.textContent = state.lockedSession;
+          sel.appendChild(opt);
+          sel.value = state.lockedSession;
+          sel.disabled = true;
+        }
       }
       drawPredErrorChart();
     } catch (_) {
@@ -2159,7 +2939,7 @@
       e.preventDefault();
     }
     if (code === "Space" && !e.repeat) {
-      btnPause.click();
+      togglePlayPause();
       return;
     }
     if (code === "BracketLeft" && !e.repeat) {
