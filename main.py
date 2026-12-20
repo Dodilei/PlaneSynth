@@ -51,14 +51,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Build the trajectory/figure without opening a browser window",
     )
     parser.add_argument(
-        "--trajectory-prediction",
-        nargs="+",
-        metavar="PREDICTION_FILE [SESSION_NAME]",
+        "--replay",
+        nargs="?",
+        const="",
         default=None,
+        metavar="SESSION",
         help=(
-            "Activate view-only trajectory prediction mode in the realtime viewer. "
-            "Pass PREDICTION_FILE alone (replay any session) or PREDICTION_FILE SESSION_NAME "
-            "(lock playback to that session)."
+            "Start the realtime viewer in Replay mode, optionally pre-selecting a saved "
+            "session name or external session folder/CSV path."
+        ),
+    )
+    parser.add_argument(
+        "--validation",
+        nargs="*",
+        default=None,
+        metavar=("PRED_FILE", "SESSION"),
+        help=(
+            "Start the realtime viewer in Validation mode, optionally pre-selecting "
+            "PRED_FILE and SESSION."
         ),
     )
     parser.add_argument(
@@ -86,19 +96,50 @@ def main(argv: list[str] | None = None) -> None:
 
     params = AircraftParams()
 
-    if args.trajectory_prediction is not None:
-        if len(args.trajectory_prediction) > 2:
-            parser.error("--trajectory-prediction accepts 1 or 2 arguments: FILE [SESSION]")
-        pred_file = Path(args.trajectory_prediction[0])
-        if not pred_file.is_file():
-            parser.error(f"Trajectory prediction file not found: {pred_file}")
-        pred_session = args.trajectory_prediction[1] if len(args.trajectory_prediction) == 2 else None
+    if args.replay is not None and args.validation is not None:
+        parser.error("Cannot specify both --replay and --validation.")
+
+    if (args.replay is not None or args.validation is not None) and args.mode not in ("realtime", "sim-anim"):
+        parser.error("--replay and --validation are only supported with --mode realtime.")
+
+    def _resolve_session_arg(raw: str | None) -> str | None:
+        if raw is None or not raw.strip():
+            return None
+        val = raw.strip()
+        saved_dir = Path(".data") / "sessions" / val
+        if saved_dir.is_dir():
+            return val
+        literal = Path(val)
+        if literal.exists():
+            return str(literal)
+        parser.error(f"Session or trajectory file not found: {val}")
+        return None
+
+    if args.replay is not None:
+        session_arg = _resolve_session_arg(args.replay)
         launch_realtime_viewer(
             params=params,
             initial_state=AircraftState.parked_on_ground(),
             open_browser=not args.no_show,
+            initial_mode="replay",
+            initial_session=session_arg,
+        )
+        return
+
+    if args.validation is not None:
+        if len(args.validation) > 2:
+            parser.error("--validation accepts 0, 1, or 2 arguments: [PRED_FILE [SESSION]]")
+        pred_file = Path(args.validation[0]) if len(args.validation) >= 1 else None
+        if pred_file is not None and not pred_file.is_file():
+            parser.error(f"Trajectory prediction file not found: {pred_file}")
+        val_session = _resolve_session_arg(args.validation[1]) if len(args.validation) == 2 else None
+        launch_realtime_viewer(
+            params=params,
+            initial_state=AircraftState.parked_on_ground(),
+            open_browser=not args.no_show,
+            initial_mode="validation",
+            initial_session=val_session,
             prediction_path=pred_file,
-            prediction_session=pred_session,
         )
         return
 

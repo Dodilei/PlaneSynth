@@ -75,8 +75,8 @@ def _transform_ned_to_enu(
     return pos_enu, cov_enu, vel_enu
 
 
-def _load_csv_prediction(path: Path, frame_override: str | None) -> TrajectoryPrediction:
-    raw_lines = path.read_text(encoding="utf-8").splitlines()
+def _parse_csv_prediction(raw_text: str, source_path: str, frame_override: str | None) -> TrajectoryPrediction:
+    raw_lines = raw_text.splitlines()
     detected_frame: str | None = None
     data_lines: list[str] = []
     for line in raw_lines:
@@ -170,11 +170,11 @@ def _load_csv_prediction(path: Path, frame_override: str | None) -> TrajectoryPr
         y_rad = np.deg2rad(_col("yaw_deg"))
         quat = np.array([_euler_to_quat(r, p, y) for r, p, y in zip(r_rad, p_rad, y_rad)], dtype=float)
 
-    return _finalize_prediction(t, pos, cov, vel, quat, src_frame, str(path))
+    return _finalize_prediction(t, pos, cov, vel, quat, src_frame, source_path)
 
 
-def _load_json_prediction(path: Path, frame_override: str | None) -> TrajectoryPrediction:
-    data = json.loads(path.read_text(encoding="utf-8"))
+def _parse_json_prediction(raw_text: str, source_path: str, frame_override: str | None) -> TrajectoryPrediction:
+    data = json.loads(raw_text)
     if not isinstance(data, dict):
         raise ValueError("Prediction JSON root must be an object.")
     src_frame = (frame_override or str(data.get("frame", "enu"))).lower()
@@ -203,7 +203,7 @@ def _load_json_prediction(path: Path, frame_override: str | None) -> TrajectoryP
     if quat is not None:
         quat = quat / np.maximum(np.linalg.norm(quat, axis=1, keepdims=True), 1e-12)
 
-    return _finalize_prediction(t, pos, cov, vel, quat, src_frame, str(path))
+    return _finalize_prediction(t, pos, cov, vel, quat, src_frame, source_path)
 
 
 def _finalize_prediction(
@@ -244,6 +244,17 @@ def _finalize_prediction(
     )
 
 
+def load_trajectory_prediction_from_text(
+    content: str,
+    filename: str = "prediction.csv",
+    frame: str | None = None,
+) -> TrajectoryPrediction:
+    """Parse a trajectory prediction CSV or JSON string and normalize into ENU."""
+    if Path(filename).suffix.lower() == ".json":
+        return _parse_json_prediction(content, filename, frame)
+    return _parse_csv_prediction(content, filename, frame)
+
+
 def load_trajectory_prediction(
     path: str | Path,
     frame: str | None = None,
@@ -252,9 +263,10 @@ def load_trajectory_prediction(
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"Prediction file not found: {p}")
+    raw_text = p.read_text(encoding="utf-8")
     if p.suffix.lower() == ".json":
-        return _load_json_prediction(p, frame)
-    return _load_csv_prediction(p, frame)
+        return _parse_json_prediction(raw_text, str(p), frame)
+    return _parse_csv_prediction(raw_text, str(p), frame)
 
 
 def prediction_to_payload(pred: TrajectoryPrediction, max_points: int = 4000) -> dict:

@@ -767,33 +767,53 @@ def test_named_session_saving_and_prediction_view_only_mode(tmp_path) -> None:
     app_normal = create_app(sessions_dir=sess_dir)
     c_norm = TestClient(app_normal)
     assert "inpSessionName" in c_norm.get("/").text
-    assert c_norm.get("/api/prediction").json() == {"active": False}
+    norm_pred = c_norm.get("/api/prediction").json()
+    assert norm_pred["active"] is False
+    assert norm_pred["mode"] == "realtime"
 
-    # Prediction mode with locked session
+    # Validation mode with pre-selected (unlocked) session
+    save_session(
+        sess_dir / "flight_beta",
+        trajectory_rows=[
+            {"t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+            {"t": 0.2, "x": 0.5, "y": 0.0, "z": 0.0, "vx": 2.5, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+        ],
+        command_rows=[
+            {"t": 0.0, "thrust_pct": 50.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+            {"t": 0.2, "thrust_pct": 50.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+        ],
+        config={"params": {"mass": 15.0}},
+    )
     app_pred = create_app(
         sessions_dir=sess_dir,
+        initial_mode="validation",
         prediction_path=pred_csv,
-        prediction_session="flight_alpha",
+        initial_session="flight_alpha",
     )
     c_pred = TestClient(app_pred)
     pdata = c_pred.get("/api/prediction").json()
     assert pdata["active"] is True
     assert pdata["view_only"] is True
-    assert pdata["locked_session"] == "flight_alpha"
+    assert pdata["selected_session"] == "flight_alpha"
+    assert pdata["locked_session"] is None
     assert len(pdata["prediction"]["t"]) == 2
     assert c_pred.post("/api/state", json={"params": {}}).status_code == 403
 
     with c_pred.websocket_connect("/ws") as ws:
-        # Auto-loads locked session immediately
+        # Auto-loads pre-selected session immediately
         m1 = ws.receive_json()
         assert m1.get("type") == "session_loaded"
         assert m1.get("name") == "flight_alpha"
         tel0 = ws.receive_json()
         assert tel0["view_only"] is True
+        assert tel0["mode"] == "validation"
         assert tel0["replaying"] is True
+        assert tel0["missing_reason"] is None
 
-        # Mutating actions are rejected
-        ws.send_json({"reset": True})
+        # Mutating actions are rejected in view-only mode
+        ws.send_json({"params": {"mass": 99.0}})
         err_msg = None
         for _ in range(10):
             m = ws.receive_json()
@@ -802,15 +822,25 @@ def test_named_session_saving_and_prediction_view_only_mode(tmp_path) -> None:
                 break
         assert err_msg is not None
 
-        # Wrong session replay is rejected when locked
-        ws.send_json({"replay_session": "other_session"})
-        err_msg2 = None
+        # Reset restarts current session instead of erroring
+        ws.send_json({"reset": True})
+        restarted = None
         for _ in range(10):
             m = ws.receive_json()
-            if m.get("type") == "error":
-                err_msg2 = m
+            if m.get("type") == "session_loaded":
+                restarted = m
                 break
-        assert err_msg2 is not None
+        assert restarted is not None and restarted["name"] == "flight_alpha"
+
+        # Switching to another session is allowed (no lock)
+        ws.send_json({"select_session": "flight_beta"})
+        switched = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "session_loaded" and m.get("name") == "flight_beta":
+                switched = m
+                break
+        assert switched is not None
 
         # Pause is allowed
         ws.send_json({"paused": True})
@@ -822,7 +852,7 @@ def test_named_session_saving_and_prediction_view_only_mode(tmp_path) -> None:
                 break
         assert paused_seen
 
-    # Prediction mode without locked session starts paused
+    # Validation mode without session starts paused with missing_reason
     app_pred_free = create_app(sessions_dir=sess_dir, prediction_path=pred_csv)
     c_free = TestClient(app_pred_free)
     assert c_free.get("/api/prediction").json()["locked_session"] is None
@@ -830,6 +860,7 @@ def test_named_session_saving_and_prediction_view_only_mode(tmp_path) -> None:
         tel0 = ws.receive_json()
         assert tel0["view_only"] is True
         assert tel0["paused"] is True
+        assert tel0["missing_reason"] == "Select a session"
         ws.send_json({"replay_session": "flight_alpha"})
         loaded = None
         for _ in range(10):
@@ -839,16 +870,148 @@ def test_named_session_saving_and_prediction_view_only_mode(tmp_path) -> None:
                 break
         assert loaded is not None and loaded["name"] == "flight_alpha"
 
+    # Replay mode without session starts paused with missing_reason
+    app_rep_empty = create_app(sessions_dir=sess_dir, initial_mode="replay")
+    with TestClient(app_rep_empty).websocket_connect("/ws") as ws:
+        tel0 = ws.receive_json()
+        assert tel0["mode"] == "replay"
+        assert tel0["view_only"] is True
+        assert tel0["paused"] is True
+        assert tel0["missing_reason"] == "Select a session to replay"
+
 
 def test_cli_trajectory_prediction_parser() -> None:
     from main import build_parser
 
     parser = build_parser()
-    a1 = parser.parse_args(["--trajectory-prediction", "pred.csv"])
-    assert a1.trajectory_prediction == ["pred.csv"]
+    a0 = parser.parse_args(["--mode", "realtime"])
+    assert a0.mode == "realtime"
+    assert a0.replay is None
+    assert a0.validation is None
 
-    a2 = parser.parse_args(["--trajectory-prediction", "pred.csv", "my_session"])
-    assert a2.trajectory_prediction == ["pred.csv", "my_session"]
+    a1 = parser.parse_args(["--mode", "realtime", "--replay"])
+    assert a1.replay == ""
+
+    a2 = parser.parse_args(["--mode", "realtime", "--replay", "my_session"])
+    assert a2.replay == "my_session"
+
+    a3 = parser.parse_args(["--mode", "realtime", "--validation"])
+    assert a3.validation == []
+
+    a4 = parser.parse_args(["--mode", "realtime", "--validation", "pred.csv"])
+    assert a4.validation == ["pred.csv"]
+
+    a5 = parser.parse_args(["--mode", "realtime", "--validation", "pred.csv", "my_session"])
+    assert a5.validation == ["pred.csv", "my_session"]
+
+
+def test_unified_mode_switching_and_external_uploads(tmp_path) -> None:
+    sess_dir = tmp_path / "sessions"
+    save_session(
+        sess_dir / "saved_one",
+        trajectory_rows=[
+            {"t": 0.0, "x": 0.0, "y": 0.0, "z": 0.0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+            {"t": 0.2, "x": 1.0, "y": 0.0, "z": 0.0, "vx": 5.0, "vy": 0.0, "vz": 0.0,
+             "roll_deg": 0.0, "pitch_deg": 0.0, "yaw_deg": 90.0, "qw": 0.7071, "qx": 0.0, "qy": 0.0, "qz": 0.7071},
+        ],
+        command_rows=[
+            {"t": 0.0, "thrust_pct": 60.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+            {"t": 0.2, "thrust_pct": 60.0, "elevator_pct": 0.0, "aileron_pct": 0.0, "rudder_pct": 0.0},
+        ],
+        config={"params": {"mass": 18.5}},
+    )
+
+    state_file = tmp_path / "sim_state.json"
+    app = create_app(sessions_dir=sess_dir, state_path=state_file)
+    client = TestClient(app)
+
+    # External trajectory-only CSV (no params, no attitude, no aero)
+    ext_csv = (
+        "t,x,y,z\n"
+        "10.0,0.0,0.0,5.0\n"
+        "10.2,2.0,0.0,5.2\n"
+        "10.4,4.0,0.5,5.5\n"
+    )
+    up_sess = client.post(
+        "/api/external/session",
+        json={"name": "ext_traj.csv", "files": {"ext_traj.csv": ext_csv}},
+    )
+    assert up_sess.status_code == 200
+    ext_body = up_sess.json()
+    assert ext_body["ok"] is True
+    assert ext_body["capabilities"] == {
+        "has_params": False,
+        "has_attitude": False,
+        "has_aero": False,
+    }
+    ext_id = ext_body["id"]
+
+    # External prediction upload
+    pred_csv = (
+        "t,x,y,z,std_x,std_y,std_z\n"
+        "10.0,0.1,0.0,5.0,1.0,1.0,1.0\n"
+        "10.4,3.8,0.4,5.4,1.2,1.2,1.2\n"
+    )
+    up_pred = client.post(
+        "/api/external/prediction",
+        json={"filename": "ext_pred.csv", "content": pred_csv},
+    )
+    assert up_pred.status_code == 200
+    assert up_pred.json()["ok"] is True
+    assert up_pred.json()["file"] == "ext_pred.csv"
+
+    with client.websocket_connect("/ws") as ws:
+        tel0 = ws.receive_json()
+        assert tel0["mode"] == "realtime"
+        # Edit realtime mass
+        ws.send_json({"params": {"mass": 22.0}})
+        # Switch to replay
+        ws.send_json({"set_mode": "replay"})
+        mode_msg = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "mode_changed":
+                mode_msg = m
+                break
+        assert mode_msg is not None and mode_msg["mode"] == "replay"
+        assert client.post("/api/state", json={"params": {}}).status_code == 403
+
+        # Load external trajectory-only session in replay mode
+        ws.send_json({"select_session": ext_id})
+        loaded = None
+        ext_tel = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "session_loaded":
+                loaded = m
+            elif loaded is not None and "t" in m:
+                ext_tel = m
+                break
+        assert loaded is not None and loaded["capabilities"]["has_params"] is False
+        assert ext_tel is not None and np.isclose(ext_tel["t"], 10.0)
+
+        # Switch to validation with both session and prediction present
+        ws.send_json({"set_mode": "validation"})
+        val_loaded = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "session_loaded" and m.get("mode") == "validation":
+                val_loaded = m
+                break
+        assert val_loaded is not None and val_loaded["missing_reason"] is None
+
+        # Switch back to realtime: restores edited mass=22.0 and re-enables state saving
+        ws.send_json({"set_mode": "realtime"})
+        rt_msg = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "mode_changed" and m.get("mode") == "realtime":
+                rt_msg = m
+                break
+        assert rt_msg is not None
+        assert np.isclose(rt_msg["params"]["mass"], 22.0)
+        assert client.post("/api/state", json={"params": {"mass": 22.0}}).status_code == 200
 
 
 def test_time_scale_validation_and_ws_controls(tmp_path) -> None:

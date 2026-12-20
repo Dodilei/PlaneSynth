@@ -19,10 +19,14 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 import uvicorn
 
 from .curves import interpolate_guide_path, simplify_path
-from .io import load_session, save_session
+from .io import load_session, load_session_any, load_session_from_files, sample_trajectory_telemetry, save_session
 from .models import AircraftParams, AircraftState, ControlCommand
 from .physics import FlightSimulator
-from .prediction import load_trajectory_prediction, prediction_to_payload
+from .prediction import (
+    load_trajectory_prediction,
+    load_trajectory_prediction_from_text,
+    prediction_to_payload,
+)
 
 _STATIC_HTML_PATH = Path(__file__).resolve().parent / "static" / "realtime.html"
 
@@ -160,15 +164,22 @@ def _record_sample(
     return tel
 
 
+_VALID_MODES = ("realtime", "replay", "validation")
+_FULL_CAPABILITIES = {"has_params": True, "has_attitude": True, "has_aero": True}
+_EMPTY_CAPABILITIES = {"has_params": False, "has_attitude": True, "has_aero": True}
+
+
 def create_app(
     params: AircraftParams | None = None,
     initial_state: AircraftState | None = None,
     state_path: str | Path | None = None,
     sessions_dir: str | Path | None = None,
+    initial_mode: str = "realtime",
+    initial_session: str | Path | None = None,
     prediction_path: str | Path | None = None,
     prediction_session: str | None = None,
 ) -> Starlette:
-    """Create the Starlette ASGI app serving the real-time flight simulator."""
+    """Create the Starlette ASGI app serving the unified 3-mode flight viewer."""
     sim_params = params or AircraftParams()
     sim_init = initial_state or AircraftState.parked_on_ground(
         pitch_deg=float(np.rad2deg(sim_params.wing_incidence_rad))
@@ -178,19 +189,42 @@ def create_app(
     is_parked = float(-sim_init.pos_ned[2]) <= 0.05 and float(np.linalg.norm(sim_init.vel_body)) < 1.0
     default_cmd = ControlCommand(thrust_pct=0.0 if is_parked else 48.0)
 
-    prediction_mode = prediction_path is not None
-    pred_payload: dict | None = None
-    pred_file_name: str | None = None
-    locked_session: str | None = None
-    if prediction_mode:
+    start_mode = str(initial_mode or "realtime").lower()
+    if start_mode not in _VALID_MODES:
+        raise ValueError(f"Unsupported mode: {initial_mode!r}. Expected one of {_VALID_MODES}.")
+    if prediction_path is not None and start_mode == "realtime":
+        start_mode = "validation"
+    if initial_session is None and prediction_session is not None and str(prediction_session).strip():
+        initial_session = prediction_session
+
+    mode_store: dict[str, str] = {"mode": start_mode}
+    pred_store: dict = {"payload": None, "file": None}
+    ext_sessions: dict[str, dict] = {}
+
+    if prediction_path is not None:
         pred_obj = load_trajectory_prediction(prediction_path)
-        pred_payload = prediction_to_payload(pred_obj)
-        pred_file_name = Path(prediction_path).name
-        if prediction_session is not None and str(prediction_session).strip():
-            locked_session = Path(str(prediction_session).strip()).name
-            locked_dir = sessions_root / locked_session
-            if not (locked_dir.is_dir() and (locked_dir / "commands.csv").exists() and (locked_dir / "config.json").exists()):
-                raise FileNotFoundError(f"Session not found: {locked_session} (in {sessions_root})")
+        pred_store["payload"] = prediction_to_payload(pred_obj)
+        pred_store["file"] = Path(prediction_path).name
+
+    default_session_id: str | None = None
+    if initial_session is not None and str(initial_session).strip():
+        raw_sess = str(initial_session).strip()
+        candidate_dir = sessions_root / Path(raw_sess).name
+        if (
+            candidate_dir.is_dir()
+            and (candidate_dir / "commands.csv").exists()
+            and (candidate_dir / "config.json").exists()
+        ):
+            default_session_id = candidate_dir.name
+        else:
+            ext_path = Path(raw_sess)
+            if not ext_path.exists():
+                raise FileNotFoundError(f"Session not found: {raw_sess} (in {sessions_root})")
+            loaded_ext = load_session_any(ext_path)
+            clean_key = re.sub(r"[^A-Za-z0-9._-]+", "_", ext_path.name).strip("_") or "session"
+            ext_id = f"ext:{clean_key}"
+            ext_sessions[ext_id] = {"label": f"{ext_path.name} (external)", "loaded": loaded_ext}
+            default_session_id = ext_id
 
     async def _index(_request) -> HTMLResponse:
         html = _STATIC_HTML_PATH.read_text(encoding="utf-8")
@@ -237,8 +271,8 @@ def create_app(
         return JSONResponse(data)
 
     async def _post_state(request) -> JSONResponse:
-        if prediction_mode:
-            return JSONResponse({"ok": False, "error": "View-only prediction mode"}, status_code=403)
+        if mode_store["mode"] != "realtime":
+            return JSONResponse({"ok": False, "error": "View-only mode"}, status_code=403)
         try:
             body = await request.json()
         except Exception:
@@ -254,52 +288,154 @@ def create_app(
         save_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return JSONResponse({"ok": True, "path": str(save_file)})
 
-    async def _get_prediction(_request) -> JSONResponse:
-        if not prediction_mode or pred_payload is None:
-            return JSONResponse({"active": False})
+    async def _get_bootstrap(_request) -> JSONResponse:
         return JSONResponse(
             {
-                "active": True,
-                "view_only": True,
-                "file": pred_file_name,
-                "locked_session": locked_session,
-                "prediction": pred_payload,
+                "mode": mode_store["mode"],
+                "selected_session": default_session_id,
+                "prediction": {
+                    "active": pred_store["payload"] is not None,
+                    "file": pred_store["file"],
+                    "payload": pred_store["payload"],
+                },
+            }
+        )
+
+    async def _get_prediction(_request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "active": pred_store["payload"] is not None,
+                "mode": mode_store["mode"],
+                "view_only": mode_store["mode"] != "realtime",
+                "file": pred_store["file"],
+                "selected_session": default_session_id,
+                "locked_session": None,
+                "prediction": pred_store["payload"],
             }
         )
 
     async def _get_sessions(_request) -> JSONResponse:
-        if not sessions_root.exists():
-            return JSONResponse({"sessions": []})
-        names = sorted(
-            [
-                d.name
-                for d in sessions_root.iterdir()
-                if d.is_dir() and (d / "commands.csv").exists() and (d / "config.json").exists()
-            ],
-            reverse=True,
+        saved_names: list[str] = []
+        if sessions_root.exists():
+            saved_names = sorted(
+                [
+                    d.name
+                    for d in sessions_root.iterdir()
+                    if d.is_dir() and (d / "commands.csv").exists() and (d / "config.json").exists()
+                ],
+                reverse=True,
+            )
+        external = [{"id": k, "label": v["label"]} for k, v in ext_sessions.items()]
+        return JSONResponse({"sessions": saved_names, "external": external})
+
+    async def _post_external_session(request) -> JSONResponse:
+        try:
+            body = await request.json()
+            raw_name = str(body.get("name") or "external_session").strip()
+            files = body.get("files")
+            if not isinstance(files, dict) or not files:
+                return JSONResponse({"ok": False, "error": "No session files provided."}, status_code=400)
+            loaded = load_session_from_files(files)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_") or "session"
+        ext_id = f"ext:{clean_name}"
+        label = f"{raw_name} (external)"
+        ext_sessions[ext_id] = {"label": label, "loaded": loaded}
+        return JSONResponse(
+            {
+                "ok": True,
+                "id": ext_id,
+                "label": label,
+                "capabilities": loaded["capabilities"],
+            }
         )
-        return JSONResponse({"sessions": names})
+
+    async def _post_external_prediction(request) -> JSONResponse:
+        try:
+            body = await request.json()
+            filename = str(body.get("filename") or "prediction.csv").strip()
+            content = body.get("content")
+            if not isinstance(content, str) or not content.strip():
+                return JSONResponse({"ok": False, "error": "Prediction file is empty."}, status_code=400)
+            pred_obj = load_trajectory_prediction_from_text(content, filename=filename)
+            payload = prediction_to_payload(pred_obj)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        pred_store["payload"] = payload
+        pred_store["file"] = Path(filename).name
+        return JSONResponse(
+            {
+                "ok": True,
+                "file": pred_store["file"],
+                "prediction": payload,
+            }
+        )
+
+    def _load_session_by_id(sid: str) -> tuple[str, dict] | None:
+        if sid in ext_sessions:
+            entry = ext_sessions[sid]
+            return entry["label"], entry["loaded"]
+        safe_name = Path(sid).name
+        sess_path = sessions_root / safe_name
+        if not sess_path.exists():
+            return None
+        return safe_name, load_session_any(sess_path)
 
     async def _ws_endpoint(websocket: WebSocket) -> None:
         await websocket.accept()
         sim = FlightSimulator(params=replace(sim_params), initial_state=sim_init)
         state: dict = {
+            "mode": mode_store["mode"],
+            "realtime_params": replace(sim_params),
+            "session_id": default_session_id,
+            "capabilities": dict(_FULL_CAPABILITIES if mode_store["mode"] == "realtime" else _EMPTY_CAPABILITIES),
             "cmd": replace(default_cmd),
-            "paused": False,
+            "paused": mode_store["mode"] != "realtime",
             "closed": False,
             "replay": None,
+            "last_traj_tel": None,
             "time_scale": 1.0,
             "tick_acc": 0.0,
         }
         rec_traj: list[dict] = []
         rec_cmds: list[dict] = []
 
+        def _missing_reason() -> str | None:
+            mode = state["mode"]
+            if mode == "realtime":
+                return None
+            has_sess = bool(state["session_id"])
+            if mode == "replay":
+                return None if has_sess else "Select a session to replay"
+            has_pred = pred_store["payload"] is not None
+            if not has_sess and not has_pred:
+                return "Select a session and prediction file"
+            if not has_sess:
+                return "Select a session"
+            if not has_pred:
+                return "Select a prediction file"
+            return None
+
+        def _current_tel() -> dict:
+            rep = state["replay"]
+            if rep is not None and rep["kind"] == "traj":
+                return sample_trajectory_telemetry(rep["traj_data"], rep["sim_t"])
+            if state["last_traj_tel"] is not None and state["mode"] != "realtime":
+                return dict(state["last_traj_tel"])
+            return sim.telemetry()
+
         def _with_meta(tel: dict) -> dict:
             cmd = state["cmd"]
+            mode = state["mode"]
+            tel["mode"] = mode
+            tel["view_only"] = mode != "realtime"
             tel["replaying"] = state["replay"] is not None
             tel["paused"] = state["paused"]
-            tel["view_only"] = prediction_mode
             tel["time_scale"] = float(state["time_scale"])
+            tel["session_id"] = state["session_id"]
+            tel["capabilities"] = dict(state["capabilities"])
+            tel["missing_reason"] = _missing_reason()
             tel["cmd"] = {
                 "thrust_pct": float(cmd.thrust_pct),
                 "elevator_pct": float(cmd.elevator_pct),
@@ -308,93 +444,225 @@ def create_app(
             }
             return tel
 
-        async def _start_replay(sess_name: str) -> None:
-            sess_dir = sessions_root / sess_name
-            if not sess_dir.is_dir():
+        def _reset_to_realtime() -> dict:
+            sim.params = replace(state["realtime_params"])
+            state["replay"] = None
+            state["last_traj_tel"] = None
+            if initial_state is None:
+                sim.reset(
+                    AircraftState.parked_on_ground(
+                        pitch_deg=float(np.rad2deg(sim.params.wing_incidence_rad))
+                    )
+                )
+            else:
+                sim.reset(sim_init)
+            state["cmd"] = replace(default_cmd)
+            state["paused"] = False
+            state["time_scale"] = 1.0
+            state["tick_acc"] = 0.0
+            state["capabilities"] = dict(_FULL_CAPABILITIES)
+            rec_traj.clear()
+            rec_cmds.clear()
+            return _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
+
+        async def _start_session(sid: str, auto_play: bool = True) -> None:
+            resolved = _load_session_by_id(sid)
+            if resolved is None:
                 await websocket.send_json({"type": "error", "message": "Session not found"})
                 return
-            loaded = load_session(sess_dir)
-            sim.params = loaded["params"]
-            sim.reset(loaded["initial_state"])
-            controls = loaded["controls"]
-            state["replay"] = {"controls": controls, "end_t": float(controls.t[-1])}
-            state["cmd"] = controls.at(sim.state.t)
-            state["paused"] = False
+            label, loaded = resolved
+            state["session_id"] = sid
+            state["capabilities"] = dict(loaded["capabilities"])
             state["time_scale"] = 1.0
             state["tick_acc"] = 0.0
             rec_traj.clear()
             rec_cmds.clear()
-            tel = _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
+
+            if loaded["kind"] == "sim":
+                state["last_traj_tel"] = None
+                sim.params = loaded["params"]
+                sim.reset(loaded["initial_state"])
+                controls = loaded["controls"]
+                state["replay"] = {
+                    "kind": "sim",
+                    "controls": controls,
+                    "end_t": float(controls.t[-1]),
+                }
+                state["cmd"] = controls.at(sim.state.t)
+                tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
+            else:
+                sim.params = loaded["params"]
+                start_t = float(loaded["start_t"])
+                state["replay"] = {
+                    "kind": "traj",
+                    "traj_data": loaded["traj_data"],
+                    "sim_t": start_t,
+                    "end_t": float(loaded["end_t"]),
+                }
+                state["cmd"] = ControlCommand()
+                tel = sample_trajectory_telemetry(loaded["traj_data"], start_t)
+                state["last_traj_tel"] = dict(tel)
+
+            can_play = auto_play and (_missing_reason() is None)
+            state["paused"] = not can_play
             await websocket.send_json(
                 {
                     "type": "session_loaded",
-                    "name": sess_name,
+                    "name": sid,
+                    "label": label,
                     "config": loaded["config"],
+                    "capabilities": dict(state["capabilities"]),
                     "time_scale": 1.0,
+                    "mode": state["mode"],
+                    "missing_reason": _missing_reason(),
                 }
             )
-            await websocket.send_json(tel)
+            await websocket.send_json(_with_meta(tel))
 
-        if prediction_mode:
-            if locked_session is not None:
-                await _start_replay(locked_session)
-            else:
-                state["paused"] = True
-                await websocket.send_json(_with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds)))
-        else:
+        if state["mode"] == "realtime":
             await websocket.send_json(_with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds)))
+        elif default_session_id is not None:
+            await _start_session(default_session_id, auto_play=(_missing_reason() is None))
+        else:
+            state["paused"] = True
+            await websocket.send_json(_with_meta(sim.telemetry()))
 
         async def _receiver() -> None:
             try:
                 while True:
                     msg = await websocket.receive_json()
-                    if prediction_mode:
-                        if msg.get("replay_session"):
-                            sess_name = Path(str(msg["replay_session"])).name
-                            if locked_session is not None and sess_name != locked_session:
+
+                    if "set_mode" in msg:
+                        target = str(msg["set_mode"] or "").lower()
+                        if target not in _VALID_MODES:
+                            await websocket.send_json({"type": "error", "message": "Invalid mode"})
+                            continue
+                        prev_mode = state["mode"]
+                        if prev_mode == "realtime" and target != "realtime":
+                            state["realtime_params"] = replace(sim.params)
+                        state["mode"] = target
+                        mode_store["mode"] = target
+                        if target == "realtime":
+                            tel = _reset_to_realtime()
+                            await websocket.send_json(
+                                {
+                                    "type": "mode_changed",
+                                    "mode": "realtime",
+                                    "params": _params_to_dict(sim.params),
+                                    "capabilities": dict(state["capabilities"]),
+                                    "missing_reason": None,
+                                    "session_id": state["session_id"],
+                                }
+                            )
+                            await websocket.send_json(_with_meta(tel))
+                        else:
+                            if state["session_id"]:
                                 await websocket.send_json(
-                                    {"type": "error", "message": "Session is locked in prediction mode"}
+                                    {
+                                        "type": "mode_changed",
+                                        "mode": target,
+                                        "capabilities": dict(state["capabilities"]),
+                                        "missing_reason": _missing_reason(),
+                                        "session_id": state["session_id"],
+                                    }
                                 )
+                                await _start_session(state["session_id"], auto_play=(_missing_reason() is None))
+                            else:
+                                state["replay"] = None
+                                state["last_traj_tel"] = None
+                                state["paused"] = True
+                                state["time_scale"] = 1.0
+                                state["capabilities"] = dict(_EMPTY_CAPABILITIES)
+                                await websocket.send_json(
+                                    {
+                                        "type": "mode_changed",
+                                        "mode": target,
+                                        "capabilities": dict(state["capabilities"]),
+                                        "missing_reason": _missing_reason(),
+                                        "session_id": None,
+                                    }
+                                )
+                                await websocket.send_json(_with_meta(_current_tel()))
+                        continue
+
+                    if "select_session" in msg or "replay_session" in msg:
+                        raw_sid = msg.get("select_session") if "select_session" in msg else msg.get("replay_session")
+                        sid = str(raw_sid or "").strip()
+                        if state["mode"] == "realtime":
+                            if not sid:
                                 continue
-                            await _start_replay(sess_name)
+                            state["realtime_params"] = replace(sim.params)
+                            state["mode"] = "replay"
+                            mode_store["mode"] = "replay"
+                        if not sid:
+                            state["session_id"] = None
+                            state["replay"] = None
+                            state["last_traj_tel"] = None
+                            state["paused"] = True
+                            state["time_scale"] = 1.0
+                            state["capabilities"] = dict(_EMPTY_CAPABILITIES)
+                            await websocket.send_json(_with_meta(_current_tel()))
                             continue
-                        if "time_scale" in msg:
-                            parsed = _parse_time_scale(msg["time_scale"])
-                            if parsed is not None:
-                                state["time_scale"] = parsed
-                                await websocket.send_json(_with_meta(sim.telemetry()))
+                        state["session_id"] = sid
+                        await _start_session(sid, auto_play=(_missing_reason() is None))
+                        continue
+
+                    if msg.get("prediction_updated"):
+                        if state["mode"] == "validation":
+                            if state["session_id"] and pred_store["payload"] is not None:
+                                await _start_session(state["session_id"], auto_play=True)
+                            else:
+                                await websocket.send_json(_with_meta(_current_tel()))
+                        continue
+
+                    if msg.get("reset"):
+                        if state["mode"] == "realtime":
+                            state["replay"] = None
+                            if initial_state is None:
+                                sim.reset(
+                                    AircraftState.parked_on_ground(
+                                        pitch_deg=float(np.rad2deg(sim.params.wing_incidence_rad))
+                                    )
+                                )
+                            else:
+                                sim.reset()
+                            state["cmd"] = replace(default_cmd)
+                            state["paused"] = False
+                            state["time_scale"] = 1.0
+                            state["tick_acc"] = 0.0
+                            rec_traj.clear()
+                            rec_cmds.clear()
+                            await websocket.send_json(
+                                _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
+                            )
+                        elif state["session_id"] and _missing_reason() is None:
+                            await _start_session(state["session_id"], auto_play=True)
+                        else:
+                            state["paused"] = True
+                            await websocket.send_json(_with_meta(_current_tel()))
+                        continue
+
+                    if "time_scale" in msg:
+                        parsed = _parse_time_scale(msg["time_scale"])
+                        if parsed is not None:
+                            state["time_scale"] = parsed
+                        if set(msg.keys()) == {"time_scale"}:
+                            await websocket.send_json(_with_meta(_current_tel()))
                             continue
+
+                    if state["mode"] != "realtime":
                         if "paused" in msg:
                             want_paused = bool(msg["paused"])
-                            if not want_paused and state["replay"] is None:
+                            if not want_paused and _missing_reason() is not None:
                                 state["paused"] = True
+                            elif not want_paused and state["replay"] is None and state["session_id"]:
+                                await _start_session(state["session_id"], auto_play=True)
                             else:
                                 state["paused"] = want_paused
                             continue
-                        await websocket.send_json(
-                            {"type": "error", "message": "Read-only prediction mode"}
-                        )
+                        await websocket.send_json({"type": "error", "message": "Read-only mode"})
                         continue
-                    if msg.get("reset"):
-                        state["replay"] = None
-                        if initial_state is None:
-                            sim.reset(
-                                AircraftState.parked_on_ground(
-                                    pitch_deg=float(np.rad2deg(sim.params.wing_incidence_rad))
-                                )
-                            )
-                        else:
-                            sim.reset()
-                        state["cmd"] = replace(default_cmd)
-                        state["paused"] = False
-                        state["time_scale"] = 1.0
-                        state["tick_acc"] = 0.0
-                        rec_traj.clear()
-                        rec_cmds.clear()
-                        await websocket.send_json(
-                            _with_meta(_record_sample(sim, state["cmd"], rec_traj, rec_cmds))
-                        )
-                        continue
+
                     if msg.get("save_session"):
                         raw_name = str(msg.get("name") or "").strip()
                         clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_")
@@ -425,25 +693,16 @@ def create_app(
                             }
                         )
                         continue
-                    if msg.get("replay_session"):
-                        sess_name = Path(str(msg["replay_session"])).name
-                        await _start_replay(sess_name)
-                        continue
                     if msg.get("reset_params"):
                         sim.params = replace(sim_params)
+                        state["realtime_params"] = replace(sim.params)
                         await websocket.send_json(_with_meta(sim.telemetry()))
                         continue
                     if isinstance(msg.get("params"), dict):
                         sim.params = _apply_params_update(sim.params, msg["params"])
+                        state["realtime_params"] = replace(sim.params)
                         await websocket.send_json(_with_meta(sim.telemetry()))
                         continue
-                    if "time_scale" in msg:
-                        parsed = _parse_time_scale(msg["time_scale"])
-                        if parsed is not None:
-                            state["time_scale"] = parsed
-                        if set(msg.keys()) == {"time_scale"}:
-                            await websocket.send_json(_with_meta(sim.telemetry()))
-                            continue
                     if "paused" in msg:
                         state["paused"] = bool(msg["paused"])
                     if state["replay"] is None:
@@ -479,23 +738,38 @@ def create_app(
                     state["tick_acc"] += state["time_scale"]
                     ticks_run = 0
                     while state["tick_acc"] >= 1.0 and ticks_run < _MAX_TICKS_PER_FRAME:
-                        if state["replay"] is not None:
-                            state["cmd"] = state["replay"]["controls"].at(sim.state.t)
-                        sim.step(state["cmd"], dt=substep_dt)
-                        sim.step(state["cmd"], dt=substep_dt)
-                        tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
-                        state["tick_acc"] -= 1.0
-                        ticks_run += 1
-                        frame_samples.append(tel)
-                        if state["replay"] is not None and sim.state.t >= state["replay"]["end_t"]:
-                            state["replay"] = None
-                            state["paused"] = True
-                            state["tick_acc"] = 0.0
-                            state["time_scale"] = 1.0
-                            break
-                    tel = frame_samples[-1] if frame_samples else sim.telemetry()
+                        rep = state["replay"]
+                        if rep is not None and rep["kind"] == "traj":
+                            rep["sim_t"] = min(rep["sim_t"] + 2.0 * substep_dt, rep["end_t"])
+                            tel = sample_trajectory_telemetry(rep["traj_data"], rep["sim_t"])
+                            state["last_traj_tel"] = dict(tel)
+                            state["tick_acc"] -= 1.0
+                            ticks_run += 1
+                            frame_samples.append(tel)
+                            if rep["sim_t"] >= rep["end_t"]:
+                                state["replay"] = None
+                                state["paused"] = True
+                                state["tick_acc"] = 0.0
+                                state["time_scale"] = 1.0
+                                break
+                        else:
+                            if rep is not None and rep["kind"] == "sim":
+                                state["cmd"] = rep["controls"].at(sim.state.t)
+                            sim.step(state["cmd"], dt=substep_dt)
+                            sim.step(state["cmd"], dt=substep_dt)
+                            tel = _record_sample(sim, state["cmd"], rec_traj, rec_cmds)
+                            state["tick_acc"] -= 1.0
+                            ticks_run += 1
+                            frame_samples.append(tel)
+                            if rep is not None and sim.state.t >= rep["end_t"]:
+                                state["replay"] = None
+                                state["paused"] = True
+                                state["tick_acc"] = 0.0
+                                state["time_scale"] = 1.0
+                                break
+                    tel = frame_samples[-1] if frame_samples else _current_tel()
                 else:
-                    tel = sim.telemetry()
+                    tel = _current_tel()
 
                 payload = _with_meta(tel)
                 if len(frame_samples) > 1:
@@ -521,12 +795,15 @@ def create_app(
     return Starlette(
         routes=[
             Route("/", _index),
+            Route("/api/bootstrap", _get_bootstrap, methods=["GET"]),
             Route("/api/params", _get_params),
             Route("/api/path", _post_path, methods=["POST"]),
             Route("/api/path/sample", _post_sample_path, methods=["POST"]),
             Route("/api/state", _get_state, methods=["GET"]),
             Route("/api/state", _post_state, methods=["POST"]),
             Route("/api/sessions", _get_sessions, methods=["GET"]),
+            Route("/api/external/session", _post_external_session, methods=["POST"]),
+            Route("/api/external/prediction", _post_external_prediction, methods=["POST"]),
             Route("/api/prediction", _get_prediction, methods=["GET"]),
             WebSocketRoute("/ws", _ws_endpoint),
         ]
@@ -541,15 +818,19 @@ def launch_realtime_viewer(
     open_browser: bool = True,
     state_path: str | Path | None = None,
     sessions_dir: str | Path | None = None,
+    initial_mode: str = "realtime",
+    initial_session: str | Path | None = None,
     prediction_path: str | Path | None = None,
     prediction_session: str | None = None,
 ) -> None:
-    """Start the Uvicorn server and optionally open the real-time simulator in a browser."""
+    """Start the Uvicorn server and optionally open the unified flight viewer in a browser."""
     app = create_app(
         params=params,
         initial_state=initial_state,
         state_path=state_path,
         sessions_dir=sessions_dir,
+        initial_mode=initial_mode,
+        initial_session=initial_session,
         prediction_path=prediction_path,
         prediction_session=prediction_session,
     )

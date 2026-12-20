@@ -294,6 +294,11 @@
     .badge.ok { color: var(--green); border-color: rgba(61, 220, 151, 0.4); }
     .badge.err { color: var(--red); border-color: rgba(242, 95, 92, 0.4); }
     .badge.pred { color: #f0abfc; border-color: rgba(232, 121, 249, 0.5); }
+    .badge.warn {
+      color: #ffb703;
+      border-color: rgba(255, 183, 3, 0.55);
+      background: rgba(22, 29, 41, 0.92);
+    }
     .badge.speed {
       width: 100%;
       box-sizing: border-box;
@@ -308,12 +313,34 @@
     }
     .badge.speed.slow { color: #38bdf8; border-color: rgba(56, 189, 248, 0.45); }
 
-    .pred-only { display: none; }
-    body.prediction-mode .pred-only { display: block; }
-    body.prediction-mode span.pred-only { display: inline; }
-    body.prediction-mode .badge.pred-only { display: inline-flex; }
-    body.prediction-mode .sim-only { display: none !important; }
-    body.prediction-mode #btnPauseSimCfg { grid-column: span 2; }
+    .pred-only,
+    .view-only-ui,
+    .replay-only { display: none; }
+    body.mode-validation .pred-only { display: block; }
+    body.mode-validation span.pred-only { display: inline; }
+    body.mode-validation .badge.pred-only { display: inline-flex; }
+    body.mode-replay .replay-only { display: block; }
+    body.mode-replay span.replay-only { display: inline; }
+    body.view-only-mode .view-only-ui { display: block; }
+    body.view-only-mode span.view-only-ui { display: inline; }
+    body.view-only-mode .badge.view-only-ui { display: inline-flex; }
+    body.view-only-mode .sim-only { display: none !important; }
+    body.view-only-mode #btnHudPlaneConfig {
+      opacity: 0.52;
+      color: var(--muted);
+    }
+    body.view-only-mode #btnHudPlaneConfig:hover,
+    body.view-only-mode #btnHudPlaneConfig.active {
+      opacity: 0.85;
+    }
+    body.view-only-mode #configPane .config-body {
+      opacity: 0.72;
+    }
+    body.view-only-mode #configPane input,
+    body.view-only-mode #configPane select {
+      cursor: not-allowed;
+      opacity: 0.75;
+    }
 
     /* Slide-over Aircraft Configuration Pane */
     .config-pane {
@@ -643,6 +670,45 @@
       grid-template-columns: 1fr 1fr;
       gap: 6px;
     }
+    .mode-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .mode-btn {
+      padding: 5px 0;
+      font-size: 11.5px;
+    }
+    .mode-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .pred-file-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+    .pred-file-label {
+      min-width: 0;
+      background: #0f1520;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pred-file-label.loaded {
+      color: var(--text);
+    }
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
     .speed-bar {
       display: grid;
       grid-template-columns: repeat(6, 1fr);
@@ -797,6 +863,7 @@
     <canvas id="view3d"></canvas>
     <div class="hud-overlay">
       <div id="predBadge" class="badge pred" style="display:none;">View-Only</div>
+      <div id="missingBadge" class="badge warn" style="display:none;"></div>
     </div>
     <div class="hud-bottom">
       <div class="hud-bottom-left">
@@ -880,7 +947,7 @@
       <button
         id="btnHudPlaneConfig"
         type="button"
-        class="hud-icon-btn sim-only"
+        class="hud-icon-btn"
         aria-label="Plane Config"
         title="Plane Config"
       >
@@ -906,33 +973,43 @@
       <div class="config-header">
         <h2>Aircraft Parameters</h2>
         <div class="config-actions">
-          <button id="btnResetParams" class="small">Reset Defaults</button>
+          <span class="badge view-only-ui" style="font-size:10px;padding:2px 7px;">Read-Only</span>
+          <button id="btnResetParams" class="small sim-only">Reset Defaults</button>
           <button id="btnCloseConfig" class="small" title="Close">&times;</button>
         </div>
       </div>
       <div class="config-body">
-        <div class="btn-grid">
+        <div class="btn-grid sim-only">
           <button id="btnSaveState" type="button">Save State</button>
           <button id="btnLoadState" type="button">Load State</button>
         </div>
+        <div id="configUnavailable" class="path-empty" style="display:none;">Aircraft parameters not available for this source.</div>
         <div id="configBody" class="config-params"></div>
       </div>
     </section>
 
     <section id="simConfigPane" class="config-pane" aria-label="Simulation Configuration">
       <div class="config-header">
-        <h2><span class="sim-only">Simulation Config</span><span class="pred-only">Playback Config</span></h2>
+        <h2><span class="sim-only">Simulation Config</span><span class="view-only-ui">Playback Config</span></h2>
         <div class="config-actions">
           <button id="btnCloseSimConfig" class="small" title="Close">&times;</button>
         </div>
       </div>
       <div class="config-body">
         <div>
-          <div class="param-group-title"><span class="sim-only">Simulation Control</span><span class="pred-only">Playback Control</span></div>
+          <div class="param-group-title">Mode</div>
+          <div class="mode-bar" role="group" aria-label="Application mode">
+            <button type="button" class="mode-btn active" data-mode="realtime">Realtime</button>
+            <button type="button" class="mode-btn" data-mode="replay">Replay</button>
+            <button type="button" class="mode-btn" data-mode="validation">Validation</button>
+          </div>
+        </div>
+        <div>
+          <div class="param-group-title"><span class="sim-only">Simulation Control</span><span class="view-only-ui">Playback Control</span></div>
           <div class="control-group">
             <div class="btn-grid">
               <button id="btnPauseSimCfg" type="button" class="primary">Pause</button>
-              <button id="btnResetSimCfg" type="button" class="sim-only">Reset Sim</button>
+              <button id="btnResetSimCfg" type="button">Reset Sim</button>
             </div>
             <div class="speed-bar" role="group" aria-label="Simulation speed">
               <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
@@ -944,25 +1021,37 @@
             </div>
           </div>
         </div>
-        <div>
-          <div class="param-group-title"><span class="sim-only">Session Recording &amp; Replay</span><span class="pred-only">Session Replay</span></div>
+        <div class="sim-only">
+          <div class="param-group-title">Session Recording</div>
           <div class="session-controls">
-            <div class="session-save-row sim-only">
+            <div class="session-save-row">
               <input id="inpSessionNameSimCfg" type="text" placeholder="Session name (optional)" aria-label="Session name" />
               <button id="btnSaveSessionSimCfg" type="button" class="small">Save Session</button>
             </div>
-            <div class="session-replay-row">
-              <select id="selSessionSimCfg" aria-label="Saved sessions"></select>
-              <button id="btnReplaySessionSimCfg" type="button" class="small primary">Replay</button>
-            </div>
           </div>
         </div>
+        <div class="view-only-ui">
+          <div class="param-group-title">Session</div>
+          <div class="session-controls">
+            <select id="selSessionSimCfg" aria-label="Select session"></select>
+          </div>
+        </div>
+        <div class="pred-only">
+          <div class="param-group-title">Prediction File</div>
+          <div class="pred-file-row">
+            <div id="predFileLabel" class="pred-file-label">No file selected</div>
+            <button id="btnLoadPredFile" type="button" class="small">Browse…</button>
+          </div>
+        </div>
+        <input id="inpExtSessionDir" type="file" webkitdirectory multiple style="display:none;" />
+        <input id="inpExtSessionFile" type="file" accept=".csv" style="display:none;" />
+        <input id="inpExtPredFile" type="file" accept=".csv,.json" style="display:none;" />
       </div>
     </section>
 
     <section id="pathPane" class="config-pane" aria-label="Trajectory and Path Configuration">
       <div class="config-header">
-        <h2><span class="sim-only">Trajectory &amp; Path</span><span class="pred-only">Trajectory &amp; Prediction</span></h2>
+        <h2><span class="sim-only">Trajectory &amp; Path</span><span class="pred-only">Trajectory &amp; Prediction</span><span class="replay-only">Trajectory</span></h2>
         <div class="config-actions">
           <button id="btnClosePath" class="small" title="Close">&times;</button>
         </div>
@@ -1132,7 +1221,7 @@
         <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×
       </div>
     </div>
-    <div class="pred-only sidebar-bottom">
+    <div class="view-only-ui sidebar-bottom">
       <div class="section-title">Playback Controls</div>
       <div class="keys">
         <kbd>Space</kbd> Play / Pause &nbsp;·&nbsp; <kbd>[</kbd>/<kbd>]</kbd> Speed &nbsp;·&nbsp; <kbd>0</kbd> 1×<br />
@@ -1216,7 +1305,15 @@
   const btnReplaySession = document.getElementById("btnReplaySession");
   const btnReplaySessionSimCfg = document.getElementById("btnReplaySessionSimCfg");
   const replaySessionBtns = [btnReplaySession, btnReplaySessionSimCfg].filter(Boolean);
+  const modeBtns = Array.from(document.querySelectorAll(".mode-btn"));
   const predBadge = document.getElementById("predBadge");
+  const missingBadge = document.getElementById("missingBadge");
+  const predFileLabel = document.getElementById("predFileLabel");
+  const btnLoadPredFile = document.getElementById("btnLoadPredFile");
+  const inpExtSessionDir = document.getElementById("inpExtSessionDir");
+  const inpExtSessionFile = document.getElementById("inpExtSessionFile");
+  const inpExtPredFile = document.getElementById("inpExtPredFile");
+  const configUnavailable = document.getElementById("configUnavailable");
   const selPredSigma = document.getElementById("selPredSigma");
   const chkPredTube = document.getElementById("chkPredTube");
   const chkPredEllipsoid = document.getElementById("chkPredEllipsoid");
@@ -1270,11 +1367,15 @@
   const sliderDragging = { elevator: false, aileron: false, rudder: false };
 
   const state = {
+    mode: "realtime",
     paused: false,
     replaying: false,
     viewOnly: false,
     timeScale: 1,
-    lockedSession: null,
+    selectedSession: null,
+    predictionFile: null,
+    missingReason: null,
+    capabilities: { has_params: true, has_attitude: true, has_aero: true },
     prediction: null,
     predSigma: 2,
     predShowTube: true,
@@ -1403,13 +1504,92 @@
   let pendingTimeScaleUntil = 0;
 
   function isSpeedControlDisabled() {
-    return state.viewOnly && !state.replaying;
+    return Boolean(state.missingReason) || (state.viewOnly && !state.replaying);
   }
 
   function syncViewOnlyBadge() {
     if (!predBadge) return;
     predBadge.textContent = "View-Only";
     predBadge.style.display = (state.viewOnly || state.replaying) ? "inline-flex" : "none";
+  }
+
+  function syncMissingBadge() {
+    if (missingBadge) {
+      if (state.missingReason) {
+        missingBadge.textContent = state.missingReason;
+        missingBadge.style.display = "inline-flex";
+      } else {
+        missingBadge.style.display = "none";
+      }
+    }
+    const missing = Boolean(state.missingReason);
+    for (const btn of pauseBtns) btn.disabled = missing;
+    for (const btn of resetBtns) btn.disabled = missing;
+    if (btnHudPauseReset) btnHudPauseReset.disabled = missing;
+  }
+
+  function syncPlaneConfigReadOnly() {
+    const readOnly = Boolean(state.viewOnly);
+    for (const inp of Object.values(paramInputs)) {
+      inp.disabled = readOnly;
+    }
+    if (selWingConfig) selWingConfig.disabled = readOnly;
+    const hideParams = readOnly && !state.capabilities.has_params;
+    if (configUnavailable) configUnavailable.style.display = hideParams ? "block" : "none";
+    if (configBody) configBody.style.display = hideParams ? "none" : "flex";
+  }
+
+  function applyModeUI(mode) {
+    const next = ["realtime", "replay", "validation"].includes(mode) ? mode : "realtime";
+    state.mode = next;
+    state.viewOnly = next !== "realtime";
+    document.body.classList.remove("mode-realtime", "mode-replay", "mode-validation", "view-only-mode", "prediction-mode");
+    document.body.classList.add(`mode-${next}`);
+    if (state.viewOnly) {
+      document.body.classList.add("view-only-mode");
+    }
+    for (const btn of modeBtns) {
+      btn.classList.toggle("active", btn.dataset.mode === next);
+    }
+    for (const btn of resetBtns) {
+      btn.textContent = next === "realtime" ? "Reset Sim" : "Restart";
+    }
+    if (btnHudPathConfig) {
+      const label = next === "validation"
+        ? "Trajectory & Prediction"
+        : (next === "replay" ? "Trajectory" : "Trajectory & Path");
+      btnHudPathConfig.title = label;
+      btnHudPathConfig.setAttribute("aria-label", label);
+    }
+    if (btnHudSimConfig) {
+      const label = next === "realtime" ? "Sim Config" : "Playback Config";
+      btnHudSimConfig.title = label;
+      btnHudSimConfig.setAttribute("aria-label", label);
+    }
+    if (btnHudPlaneConfig) {
+      const label = state.viewOnly ? "Plane Config (Read-Only)" : "Plane Config";
+      btnHudPlaneConfig.title = label;
+      btnHudPlaneConfig.setAttribute("aria-label", label);
+    }
+    syncPredFileLabel();
+    syncPlaneConfigReadOnly();
+    syncViewOnlyBadge();
+    syncMissingBadge();
+    syncPauseUI();
+    syncTimeScaleUI();
+  }
+
+  function syncPredFileLabel() {
+    if (!predFileLabel) return;
+    if (state.predictionFile) {
+      predFileLabel.textContent = state.predictionFile;
+      predFileLabel.title = state.predictionFile;
+      predFileLabel.classList.add("loaded");
+    } else {
+      predFileLabel.textContent = "No file selected";
+      predFileLabel.title = "";
+      predFileLabel.classList.remove("loaded");
+    }
   }
 
   function syncPauseUI() {
@@ -1422,9 +1602,11 @@
     }
     if (btnHudPauseReset) {
       const action = state.paused ? "Resume" : "Pause";
-      const holdAction = state.viewOnly ? "Restart Replay" : "Reset";
+      const holdAction = state.viewOnly ? "Restart" : "Reset";
       btnHudPauseReset.setAttribute("aria-label", `${action} (hold to ${holdAction.toLowerCase()})`);
-      btnHudPauseReset.title = `Click to ${action} · Hold to ${holdAction}`;
+      btnHudPauseReset.title = state.missingReason
+        ? state.missingReason
+        : `Click to ${action} · Hold to ${holdAction}`;
     }
   }
 
@@ -1599,10 +1781,12 @@
       elTime.textContent = `T: ${sample.t.toFixed(1)} s`;
       elSpeed.textContent = `${sample.airspeed.toFixed(1)} m/s`;
       elAlt.textContent = `${sample.altitude.toFixed(1)} m`;
-      elRoll.textContent = `${sample.roll_deg.toFixed(1)}°`;
-      elPitch.textContent = `${sample.pitch_deg.toFixed(1)}°`;
-      elAlpha.textContent = `${sample.alpha_deg.toFixed(1)}°`;
-      elBeta.textContent = `${sample.beta_deg.toFixed(1)}°`;
+      const hasAtt = !state.viewOnly || state.capabilities.has_attitude !== false;
+      const hasAero = !state.viewOnly || state.capabilities.has_aero !== false;
+      elRoll.textContent = hasAtt ? `${sample.roll_deg.toFixed(1)}°` : "--";
+      elPitch.textContent = hasAtt ? `${sample.pitch_deg.toFixed(1)}°` : "--";
+      elAlpha.textContent = hasAero ? `${sample.alpha_deg.toFixed(1)}°` : "--";
+      elBeta.textContent = hasAero ? `${sample.beta_deg.toFixed(1)}°` : "--";
       coordBadge.textContent = `X: ${sample.pos[0].toFixed(1)} m \u00a0 Y: ${sample.pos[1].toFixed(1)} m \u00a0 Z: ${sample.pos[2].toFixed(1)} m`;
     }
     prevTel = sample;
@@ -1650,14 +1834,41 @@
         refreshSessionsList(msg.name);
         return;
       }
+      if (msg.type === "mode_changed") {
+        if (msg.capabilities && typeof msg.capabilities === "object") {
+          state.capabilities = { ...state.capabilities, ...msg.capabilities };
+        }
+        state.missingReason = msg.missing_reason || null;
+        if ("session_id" in msg) {
+          state.selectedSession = msg.session_id || null;
+          for (const sel of sessionSelects) sel.value = state.selectedSession || "";
+        }
+        if (msg.mode === "realtime" && msg.params) {
+          applyLoadedConfig({ params: msg.params }, false, false);
+        }
+        clearTrail();
+        resetPredictionVisuals();
+        applyModeUI(msg.mode);
+        return;
+      }
       if (msg.type === "session_loaded") {
-        state.paused = false;
-        state.replaying = true;
+        if (msg.mode && msg.mode !== state.mode) {
+          applyModeUI(msg.mode);
+        }
+        if (msg.capabilities && typeof msg.capabilities === "object") {
+          state.capabilities = { ...state.capabilities, ...msg.capabilities };
+        }
+        state.selectedSession = msg.name || null;
+        state.missingReason = msg.missing_reason || null;
+        state.paused = Boolean(state.missingReason);
+        state.replaying = !state.paused;
         state.timeScale = 1;
         pendingTimeScale = null;
-        syncViewOnlyBadge();
-        syncPauseUI();
-        syncTimeScaleUI();
+        for (const sel of sessionSelects) {
+          if (state.selectedSession && Array.from(sel.options).some((o) => o.value === state.selectedSession)) {
+            sel.value = state.selectedSession;
+          }
+        }
         state.trail = [];
         state.trailArcLen = 0;
         state.distSinceYawTick = 0;
@@ -1669,16 +1880,36 @@
         lastLandingSimT = null;
         landingExpiresAtSimT = null;
         landingBadge.style.display = "none";
-        if (msg.config) {
-          applyLoadedConfig(msg.config, false);
+        if (msg.config && state.capabilities.has_params) {
+          applyLoadedConfig(msg.config, false, false);
         }
-        for (const btn of replaySessionBtns) flashButton(btn, "Replaying", "Replay");
+        syncPlaneConfigReadOnly();
+        syncMissingBadge();
+        syncViewOnlyBadge();
+        syncPauseUI();
+        syncTimeScaleUI();
         return;
       }
       if (msg.type === "error") {
         return;
       }
       const tel = msg;
+      if (tel.mode && tel.mode !== state.mode) {
+        applyModeUI(tel.mode);
+      }
+      if (tel.capabilities && typeof tel.capabilities === "object") {
+        const prevHasParams = state.capabilities.has_params;
+        state.capabilities = { ...state.capabilities, ...tel.capabilities };
+        if (prevHasParams !== state.capabilities.has_params) syncPlaneConfigReadOnly();
+      }
+      if ("missing_reason" in tel) {
+        const nextMissing = tel.missing_reason || null;
+        if (nextMissing !== state.missingReason) {
+          state.missingReason = nextMissing;
+          syncMissingBadge();
+          syncPauseUI();
+        }
+      }
       const wasReplaying = state.replaying;
       state.replaying = Boolean(tel.replaying);
       if (state.replaying !== wasReplaying) {
@@ -1779,7 +2010,13 @@
   }
 
   function resetSim() {
-    if (state.viewOnly) return;
+    if (state.viewOnly) {
+      if (state.missingReason) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ reset: true }));
+      }
+      return;
+    }
     ctrl.thrust = defaultThrust;
     ctrl.elevator = trim.elevator;
     ctrl.aileron = trim.aileron;
@@ -1838,13 +2075,13 @@
   }
 
   function hasSelectedSession() {
-    const primarySelect = sessionSelects[0];
-    return Boolean(state.lockedSession || (primarySelect && primarySelect.value));
+    return Boolean(state.selectedSession);
   }
 
   function togglePlayPause() {
+    if (state.missingReason) return;
     if (state.viewOnly && !state.replaying) {
-      if (hasSelectedSession()) replaySelectedSession();
+      if (hasSelectedSession()) resetSim();
       return;
     }
     state.paused = !state.paused;
@@ -1933,6 +2170,7 @@
 
     btnHudPauseReset.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (state.missingReason) return;
       if (state.viewOnly && !hasSelectedSession()) {
         viewOnlyPointerId = e.pointerId;
         return;
@@ -1985,11 +2223,7 @@
         return;
       }
       if (wasArmed) {
-        if (state.viewOnly) {
-          replaySelectedSession();
-        } else {
-          resetSim();
-        }
+        resetSim();
         triggerResetFlash();
         return;
       }
@@ -2290,6 +2524,7 @@
         inp.step = "any";
         inp.id = `param_${key}`;
         inp.addEventListener("change", () => {
+          if (state.viewOnly) return;
           const val = Number(inp.value);
           if (Number.isFinite(val)) {
             state.aircraftParams[key] = val;
@@ -2350,6 +2585,7 @@
         };
 
         selWingConfig.addEventListener("change", () => {
+          if (state.viewOnly) return;
           const preset = selWingConfig.value;
           if (preset in WING_CONFIG_PRESETS) {
             const val = WING_CONFIG_PRESETS[preset];
@@ -2358,6 +2594,7 @@
           }
         });
         inpWingOffset.addEventListener("change", () => {
+          if (state.viewOnly) return;
           const val = Number(inpWingOffset.value);
           if (Number.isFinite(val)) {
             sendWingOffset(val);
@@ -2772,32 +3009,54 @@
       if (!resp.ok) return;
       const data = await resp.json();
       const list = Array.isArray(data.sessions) ? data.sessions : [];
+      const extList = Array.isArray(data.external) ? data.external : [];
       for (const sel of sessionSelects) {
         sel.innerHTML = "";
-        if (list.length === 0) {
-          const opt = document.createElement("option");
-          opt.value = "";
-          opt.textContent = "No saved sessions";
-          sel.appendChild(opt);
-          continue;
-        }
-        if (state.lockedSession) {
-          const opt = document.createElement("option");
-          opt.value = state.lockedSession;
-          opt.textContent = state.lockedSession;
-          sel.appendChild(opt);
-          sel.value = state.lockedSession;
-          sel.disabled = true;
-          continue;
-        }
+        sel.disabled = false;
+
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = (list.length === 0 && extList.length === 0)
+          ? "No saved sessions"
+          : "Select a session…";
+        sel.appendChild(placeholder);
+
         for (const name of list) {
           const opt = document.createElement("option");
           opt.value = name;
           opt.textContent = name;
           sel.appendChild(opt);
         }
-        if (selectName && list.includes(selectName)) {
-          sel.value = selectName;
+
+        if (extList.length > 0) {
+          const grpExt = document.createElement("optgroup");
+          grpExt.label = "External";
+          for (const item of extList) {
+            const opt = document.createElement("option");
+            opt.value = item.id;
+            opt.textContent = item.label;
+            grpExt.appendChild(opt);
+          }
+          sel.appendChild(grpExt);
+        }
+
+        const grpBrowse = document.createElement("optgroup");
+        grpBrowse.label = "Load External";
+        const optDir = document.createElement("option");
+        optDir.value = "__browse_folder__";
+        optDir.textContent = "Browse external folder…";
+        grpBrowse.appendChild(optDir);
+        const optFile = document.createElement("option");
+        optFile.value = "__browse_file__";
+        optFile.textContent = "Browse external trajectory CSV…";
+        grpBrowse.appendChild(optFile);
+        sel.appendChild(grpBrowse);
+
+        const targetVal = selectName !== null ? selectName : (state.selectedSession || "");
+        if (targetVal && Array.from(sel.options).some((o) => o.value === targetVal)) {
+          sel.value = targetVal;
+        } else {
+          sel.value = "";
         }
       }
     } catch (_) {
@@ -2805,10 +3064,121 @@
     }
   }
 
+  for (const btn of modeBtns) {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.mode;
+      if (!target || target === state.mode) return;
+      applyModeUI(target);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ set_mode: target }));
+      }
+    });
+  }
+
   for (const sel of sessionSelects) {
     sel.addEventListener("change", () => {
+      const val = sel.value;
+      if (val === "__browse_folder__") {
+        sel.value = state.selectedSession || "";
+        if (inpExtSessionDir) inpExtSessionDir.click();
+        return;
+      }
+      if (val === "__browse_file__") {
+        sel.value = state.selectedSession || "";
+        if (inpExtSessionFile) inpExtSessionFile.click();
+        return;
+      }
       for (const other of sessionSelects) {
-        if (other !== sel) other.value = sel.value;
+        if (other !== sel) other.value = val;
+      }
+      state.selectedSession = val || null;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ select_session: val }));
+      }
+    });
+  }
+
+  async function uploadExternalSession(name, fileMap) {
+    try {
+      const resp = await fetch("/api/external/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, files: fileMap }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        state.missingReason = data.error || "Failed to load external session";
+        syncMissingBadge();
+        return;
+      }
+      state.selectedSession = data.id;
+      await refreshSessionsList(data.id);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ select_session: data.id }));
+      }
+    } catch (_) {
+      state.missingReason = "Failed to load external session";
+      syncMissingBadge();
+    }
+  }
+
+  if (inpExtSessionDir) {
+    inpExtSessionDir.addEventListener("change", async () => {
+      const files = Array.from(inpExtSessionDir.files || []);
+      inpExtSessionDir.value = "";
+      if (files.length === 0) return;
+      const firstRel = files[0].webkitRelativePath || "";
+      const folderName = firstRel ? firstRel.split("/")[0] : "external_folder";
+      const fileMap = {};
+      for (const f of files) {
+        const lower = f.name.toLowerCase();
+        if (lower === "config.json" || lower === "commands.csv" || lower === "trajectory.csv" || lower.endsWith(".csv")) {
+          fileMap[f.name] = await f.text();
+        }
+      }
+      await uploadExternalSession(folderName, fileMap);
+    });
+  }
+
+  if (inpExtSessionFile) {
+    inpExtSessionFile.addEventListener("change", async () => {
+      const file = (inpExtSessionFile.files || [])[0];
+      inpExtSessionFile.value = "";
+      if (!file) return;
+      const text = await file.text();
+      await uploadExternalSession(file.name, { [file.name]: text });
+    });
+  }
+
+  if (btnLoadPredFile && inpExtPredFile) {
+    btnLoadPredFile.addEventListener("click", () => inpExtPredFile.click());
+    inpExtPredFile.addEventListener("change", async () => {
+      const file = (inpExtPredFile.files || [])[0];
+      inpExtPredFile.value = "";
+      if (!file) return;
+      try {
+        const content = await file.text();
+        const resp = await fetch("/api/external/prediction", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: file.name, content }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          state.missingReason = data.error || "Invalid prediction file";
+          syncMissingBadge();
+          return;
+        }
+        state.prediction = data.prediction;
+        state.predictionFile = data.file;
+        syncPredFileLabel();
+        resetPredictionVisuals();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ prediction_updated: true }));
+        }
+      } catch (_) {
+        state.missingReason = "Failed to load prediction file";
+        syncMissingBadge();
       }
     });
   }
@@ -2859,9 +3229,9 @@
 
   function replaySelectedSession() {
     const primarySelect = sessionSelects[0];
-    const name = state.lockedSession || (primarySelect ? primarySelect.value : "");
+    const name = state.selectedSession || (primarySelect ? primarySelect.value : "");
     if (!name || !ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ replay_session: name }));
+    ws.send(JSON.stringify({ select_session: name }));
   }
 
   for (const btn of replaySessionBtns) btn.addEventListener("click", replaySelectedSession);
@@ -2885,42 +3255,25 @@
     chkPredGhostFull.addEventListener("change", () => { state.predShowGhostFull = chkPredGhostFull.checked; });
   }
 
-  async function initPredictionMode() {
+  async function initBootstrap() {
     try {
-      const resp = await fetch("/api/prediction");
+      const resp = await fetch("/api/bootstrap");
       if (!resp.ok) return;
       const data = await resp.json();
-      if (!data.active || !data.prediction) return;
-      state.viewOnly = true;
-      state.prediction = data.prediction;
-      state.lockedSession = data.locked_session || null;
-      document.body.classList.add("prediction-mode");
-      syncViewOnlyBadge();
-      if (btnHudPathConfig) {
-        btnHudPathConfig.title = "Trajectory & Prediction";
-        btnHudPathConfig.setAttribute("aria-label", "Trajectory & Prediction");
+      if (data.prediction && data.prediction.active && data.prediction.payload) {
+        state.prediction = data.prediction.payload;
+        state.predictionFile = data.prediction.file || null;
       }
-      if (btnHudSimConfig) {
-        btnHudSimConfig.title = "Playback & Session";
-        btnHudSimConfig.setAttribute("aria-label", "Playback & Session");
+      state.selectedSession = data.selected_session || null;
+      const startMode = data.mode || "realtime";
+      if (startMode === "validation") {
+        state.trailMode = "unlimited";
+        syncTrailConfigUI();
       }
-      state.trailMode = "unlimited";
-      syncTrailConfigUI();
-      syncPauseUI();
-      if (state.lockedSession) {
-        for (const sel of sessionSelects) {
-          sel.innerHTML = "";
-          const opt = document.createElement("option");
-          opt.value = state.lockedSession;
-          opt.textContent = state.lockedSession;
-          sel.appendChild(opt);
-          sel.value = state.lockedSession;
-          sel.disabled = true;
-        }
-      }
+      applyModeUI(startMode);
       drawPredErrorChart();
     } catch (_) {
-      // ignore if endpoint unavailable
+      applyModeUI("realtime");
     }
   }
 
@@ -4383,9 +4736,9 @@
   syncSliderUI();
   syncTimeScaleUI();
   (async () => {
-    await initPredictionMode();
+    await initBootstrap();
     syncTimeScaleUI();
-    await refreshSessionsList();
+    await refreshSessionsList(state.selectedSession);
     connect();
   })();
   requestAnimationFrame(render);
