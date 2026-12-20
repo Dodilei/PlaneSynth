@@ -945,6 +945,7 @@ def test_unified_mode_switching_and_external_uploads(tmp_path) -> None:
         "has_params": False,
         "has_attitude": False,
         "has_aero": False,
+        "has_commands": False,
     }
     ext_id = ext_body["id"]
 
@@ -1001,6 +1002,16 @@ def test_unified_mode_switching_and_external_uploads(tmp_path) -> None:
                 val_loaded = m
                 break
         assert val_loaded is not None and val_loaded["missing_reason"] is None
+
+        # Load saved session (with commands) and verify has_commands is True
+        ws.send_json({"select_session": "saved_one"})
+        saved_loaded = None
+        for _ in range(10):
+            m = ws.receive_json()
+            if m.get("type") == "session_loaded" and m.get("name") == "saved_one":
+                saved_loaded = m
+                break
+        assert saved_loaded is not None and saved_loaded["capabilities"]["has_commands"] is True
 
         # Switch back to realtime: restores edited mass=22.0 and re-enables state saving
         ws.send_json({"set_mode": "realtime"})

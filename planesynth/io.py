@@ -137,6 +137,7 @@ def load_session(session_dir: str | Path) -> dict:
             "has_params": len(params_dict) > 0,
             "has_attitude": True,
             "has_aero": True,
+            "has_commands": True,
         },
     }
 
@@ -322,6 +323,7 @@ def load_session_from_files(files: dict[str, str]) -> dict:
                 "has_params": has_params,
                 "has_attitude": True,
                 "has_aero": True,
+                "has_commands": True,
             },
         }
 
@@ -345,6 +347,7 @@ def load_session_from_files(files: dict[str, str]) -> dict:
             "has_params": has_params,
             "has_attitude": has_attitude,
             "has_aero": False,
+            "has_commands": False,
         },
     }
 

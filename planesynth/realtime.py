@@ -165,8 +165,8 @@ def _record_sample(
 
 
 _VALID_MODES = ("realtime", "replay", "validation")
-_FULL_CAPABILITIES = {"has_params": True, "has_attitude": True, "has_aero": True}
-_EMPTY_CAPABILITIES = {"has_params": False, "has_attitude": True, "has_aero": True}
+_FULL_CAPABILITIES = {"has_params": True, "has_attitude": True, "has_aero": True, "has_commands": True}
+_EMPTY_CAPABILITIES = {"has_params": False, "has_attitude": True, "has_aero": True, "has_commands": False}
 
 
 def create_app(

@@ -777,6 +777,15 @@
       padding: 4px 6px;
       font-size: 12px;
     }
+    #flightControlsPanel.readonly .control-group {
+      opacity: 0.78;
+    }
+    #flightControlsPanel.readonly input[type="range"] {
+      cursor: not-allowed;
+    }
+    #flightControlsPanel.readonly .trim-btn {
+      display: none;
+    }
     .pred-checks {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1215,8 +1224,11 @@
       <canvas id="predErrorChart"></canvas>
     </div>
 
-    <div class="sim-only">
-      <div class="section-title">Flight Controls</div>
+    <div id="flightControlsPanel">
+      <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;">
+        <span>Flight Controls</span>
+        <span class="badge view-only-ui" style="font-size:10px;padding:1px 6px;">View-Only</span>
+      </div>
       <div class="control-group">
         <div class="slider-row">
           <div class="slider-header"><span>Thrust (Persistent)</span><span id="valThrust" class="slider-val">0%</span></div>
@@ -1354,6 +1366,8 @@
   const coordBadge = document.getElementById("coordBadge");
   const landingBadge = document.getElementById("landingBadge");
 
+  const flightControlsPanel = document.getElementById("flightControlsPanel");
+  const trimBtns = Array.from(document.querySelectorAll(".trim-btn"));
   const slThrust = document.getElementById("slThrust");
   const slElevator = document.getElementById("slElevator");
   const slAileron = document.getElementById("slAileron");
@@ -1478,7 +1492,7 @@
     selectedSession: null,
     predictionFile: null,
     missingReason: null,
-    capabilities: { has_params: true, has_attitude: true, has_aero: true },
+    capabilities: { has_params: true, has_attitude: true, has_aero: true, has_commands: true },
     prediction: null,
     predSigma: 2,
     predShowTube: true,
@@ -1620,6 +1634,25 @@
     predBadge.style.display = (state.viewOnly || state.replaying) ? "inline-flex" : "none";
   }
 
+  function isValidationPredictionActive() {
+    return state.mode === "validation" && Boolean(state.prediction);
+  }
+
+  function syncFlightControlsUI() {
+    if (!flightControlsPanel) return;
+    const show = state.mode === "realtime"
+      || (state.mode === "replay" && state.capabilities.has_commands === true && !state.missingReason);
+    flightControlsPanel.style.display = show ? "block" : "none";
+    const readOnly = Boolean(state.viewOnly);
+    flightControlsPanel.classList.toggle("readonly", readOnly);
+    for (const sl of [slThrust, slElevator, slAileron, slRudder]) {
+      if (sl) sl.disabled = readOnly;
+    }
+    for (const btn of trimBtns) {
+      btn.disabled = readOnly;
+    }
+  }
+
   function syncMissingBadge() {
     if (missingBadge) {
       if (state.missingReason) {
@@ -1633,6 +1666,7 @@
     for (const btn of pauseBtns) btn.disabled = missing;
     for (const btn of resetBtns) btn.disabled = missing;
     if (btnHudPauseReset) btnHudPauseReset.disabled = missing;
+    syncFlightControlsUI();
   }
 
   function syncPlaneConfigReadOnly() {
@@ -1678,8 +1712,12 @@
       btnHudPlaneConfig.title = label;
       btnHudPlaneConfig.setAttribute("aria-label", label);
     }
+    if (next !== "validation") {
+      resetPredictionVisuals();
+    }
     syncPredFileLabel();
     syncPlaneConfigReadOnly();
+    syncFlightControlsUI();
     syncViewOnlyBadge();
     syncMissingBadge();
     syncPauseUI();
@@ -1769,7 +1807,7 @@
 
   function processTelemetrySample(sample, isFinal) {
     let predMetric = null;
-    if (state.prediction) {
+    if (isValidationPredictionActive()) {
       const predSample = samplePredictionAt(sample.t);
       if (isFinal) state.predCurrent = predSample;
       if (predSample && !resetPending) {
@@ -1991,6 +2029,7 @@
           applyLoadedConfig(msg.config, false, false);
         }
         syncPlaneConfigReadOnly();
+        syncFlightControlsUI();
         syncMissingBadge();
         syncViewOnlyBadge();
         syncPauseUI();
@@ -2006,8 +2045,10 @@
       }
       if (tel.capabilities && typeof tel.capabilities === "object") {
         const prevHasParams = state.capabilities.has_params;
+        const prevHasCommands = state.capabilities.has_commands;
         state.capabilities = { ...state.capabilities, ...tel.capabilities };
         if (prevHasParams !== state.capabilities.has_params) syncPlaneConfigReadOnly();
+        if (prevHasCommands !== state.capabilities.has_commands) syncFlightControlsUI();
       }
       if ("missing_reason" in tel) {
         const nextMissing = tel.missing_reason || null;
@@ -2022,7 +2063,7 @@
       if (state.replaying !== wasReplaying) {
         syncViewOnlyBadge();
       }
-      if (tel.cmd && (state.replaying || wasReplaying)) {
+      if (tel.cmd && (state.replaying || wasReplaying || (state.mode === "replay" && state.capabilities.has_commands))) {
         ctrl.thrust = Number(tel.cmd.thrust_pct) || 0;
         ctrl.elevator = Number(tel.cmd.elevator_pct) || 0;
         ctrl.aileron = Number(tel.cmd.aileron_pct) || 0;
@@ -2081,6 +2122,7 @@
 
   // Slider interaction + spring release on pointerup
   slThrust.addEventListener("input", () => {
+    if (state.viewOnly) return;
     ctrl.thrust = Number(slThrust.value);
     syncSliderUI();
     sendControls(true);
@@ -2092,8 +2134,12 @@
     ["rudder", slRudder],
   ];
   for (const [key, sl] of surfaceSliders) {
-    sl.addEventListener("pointerdown", () => { sliderDragging[key] = true; });
+    sl.addEventListener("pointerdown", () => {
+      if (state.viewOnly) return;
+      sliderDragging[key] = true;
+    });
     sl.addEventListener("input", () => {
+      if (state.viewOnly) return;
       ctrl[key] = Number(sl.value);
       syncSliderUI();
       sendControls(true);
@@ -2155,6 +2201,7 @@
 
   document.querySelectorAll(".trim-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (state.viewOnly) return;
       const key = btn.dataset.trimSurface;
       if (!key) return;
       if (btn.dataset.trimReset) {
@@ -4813,7 +4860,7 @@
     }
 
     // Prediction overlays
-    if (state.prediction) {
+    if (isValidationPredictionActive()) {
       const kSig = state.predSigma;
       if (state.predShowGhostFull && state.prediction.pos.length > 1) {
         const allP = state.prediction.pos;
@@ -5241,8 +5288,8 @@
       ctx.stroke();
     }
 
-    // Predicted trajectory & 3D uncertainty visualization (always active in prediction mode)
-    if (state.prediction) {
+    // Predicted trajectory & 3D uncertainty visualization (active in validation mode)
+    if (isValidationPredictionActive()) {
       const kSig = state.predSigma;
 
       // Optional faint full predicted path preview
