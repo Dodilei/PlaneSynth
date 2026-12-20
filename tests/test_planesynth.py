@@ -1409,3 +1409,127 @@ console.log("OK");
     assert proc.returncode == 0, f"JS harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "OK" in proc.stdout
 
+
+def test_minimap_helpers_and_markup() -> None:
+    import re
+    import shutil
+    import subprocess
+
+    app = create_app()
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+
+    for token in (
+        "minimapCanvas",
+        "btnMinimapZoomIn",
+        "btnMinimapZoomOut",
+        "btnMinimapOrient",
+        "drawMinimap",
+        "worldToMinimap",
+        "horizontalCovEllipse2D",
+    ):
+        assert token in html
+    assert "PlaneSynth" not in html
+
+    # Verify minimap section is visible in all modes (not restricted to sim-only or pred-only)
+    m = re.search(r'<div class="([^"]*minimap-section[^"]*)"', html)
+    assert m is not None
+    classes = set(m.group(1).split())
+    assert "sim-only" not in classes
+    assert "pred-only" not in classes
+
+    node = shutil.which("node")
+    assert node is not None, "node is required to run JS minimap helper tests"
+
+    start = html.index("  function clampMinimapSpan(")
+    end = html.index("  function syncMinimapUI(")
+    snippet = html[start:end]
+
+    js_harness = (
+        """
+const MINIMAP_MIN_SPAN = 30;
+const MINIMAP_MAX_SPAN = 5000;
+const MINIMAP_DEFAULT_SPAN = 250;
+"""
+        + snippet
+        + r"""
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+function near(a, b, tol = 1e-6) {
+  return Math.abs(a - b) <= tol;
+}
+
+// clampMinimapSpan
+assert(clampMinimapSpan(5) === 30, "clamp min failed");
+assert(clampMinimapSpan(99999) === 5000, "clamp max failed");
+assert(clampMinimapSpan(NaN) === 250, "clamp NaN failed");
+assert(clampMinimapSpan(Infinity) === 250, "clamp Infinity failed");
+assert(clampMinimapSpan(400) === 400, "clamp passthrough failed");
+
+// worldToMinimap: center
+{
+  const [sx, sy] = worldToMinimap(10, 20, 10, 20, 200, 100, 0);
+  assert(near(sx, 100) && near(sy, 100), `center wrong: ${sx}, ${sy}`);
+}
+// worldToMinimap: North-Up (+X East right, +Y North up)
+{
+  const [ex, ey] = worldToMinimap(25, 0, 0, 0, 200, 100, 0);
+  assert(near(ex, 150) && near(ey, 100), `east wrong: ${ex}, ${ey}`);
+  const [nx, ny] = worldToMinimap(0, 25, 0, 0, 200, 100, 0);
+  assert(near(nx, 100) && near(ny, 50), `north wrong: ${nx}, ${ny}`);
+}
+// worldToMinimap: Track-Up facing East (headingRad = PI/2, mapRot = -PI/2)
+{
+  const rot = -Math.PI / 2;
+  const [ax, ay] = worldToMinimap(25, 0, 0, 0, 200, 100, rot); // ahead (East) -> straight up
+  assert(near(ax, 100) && near(ay, 50), `track-up ahead wrong: ${ax}, ${ay}`);
+  const [rx, ry] = worldToMinimap(0, -25, 0, 0, 200, 100, rot); // right (South) -> screen right
+  assert(near(rx, 150) && near(ry, 100), `track-up right wrong: ${rx}, ${ry}`);
+  const [lx, ly] = worldToMinimap(0, 25, 0, 0, 200, 100, rot); // left (North) -> screen left
+  assert(near(lx, 50) && near(ly, 100), `track-up north wrong: ${lx}, ${ly}`);
+}
+
+// chooseMinimapGridStep
+{
+  const spans = [30, 250, 1000, 5000];
+  let prev = 0;
+  for (const sp of spans) {
+    const st = chooseMinimapGridStep(sp, 300);
+    assert(st >= prev, `grid step not monotonic: ${st} < ${prev}`);
+    if (sp < 5000) {
+      assert(st * (300 / sp) >= 32, `grid step too dense for span ${sp}: ${st}`);
+    }
+    prev = st;
+  }
+}
+
+// chooseMinimapScaleBar
+{
+  const sbM = chooseMinimapScaleBar(250, 300);
+  assert(sbM.px > 0 && Number.isFinite(sbM.px), "scale bar px invalid");
+  assert(sbM.label.endsWith(" m"), `expected meter label, got ${sbM.label}`);
+  const sbKm = chooseMinimapScaleBar(5000, 300);
+  assert(sbKm.px > 0 && Number.isFinite(sbKm.px), "km scale bar px invalid");
+  assert(sbKm.label.endsWith(" km"), `expected km label, got ${sbKm.label}`);
+}
+
+// horizontalCovEllipse2D
+{
+  const iso = horizontalCovEllipse2D([4, 4, 9, 0, 0, 0], 2);
+  assert(near(iso.rMajor, 4) && near(iso.rMinor, 4), `isotropic ellipse wrong: ${JSON.stringify(iso)}`);
+  const corr = horizontalCovEllipse2D([2, 2, 1, 1, 0, 0], 1);
+  assert(near(corr.rMajor, Math.sqrt(3)) && near(corr.rMinor, 1), `corr radii wrong: ${JSON.stringify(corr)}`);
+  assert(near(corr.canvasAngle, -Math.PI / 4), `corr angle wrong: ${corr.canvasAngle}`);
+}
+
+console.log("OK");
+"""
+    )
+    proc = subprocess.run([node, "-e", js_harness], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS minimap harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "OK" in proc.stdout
+
+

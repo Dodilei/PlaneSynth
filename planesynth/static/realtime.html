@@ -835,6 +835,68 @@
       font-variant-numeric: tabular-nums;
       margin-top: 2px;
     }
+    .minimap-section {
+      flex-shrink: 0;
+    }
+    .minimap-tile {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      flex-shrink: 0;
+      background: #0f1520;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    #minimapCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .minimap-controls {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 2;
+    }
+    button.minimap-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      background: rgba(22, 29, 41, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1;
+      backdrop-filter: blur(4px);
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+    button.minimap-btn:hover:not(:disabled) {
+      background: rgba(32, 42, 58, 0.95);
+      border-color: var(--accent);
+    }
+    button.minimap-btn.active {
+      background: rgba(74, 144, 226, 0.25);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.minimap-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+    button.minimap-btn-orient {
+      font-size: 10px;
+      letter-spacing: 0.2px;
+    }
     .sidebar-bottom {
       margin-top: auto;
     }
@@ -1211,6 +1273,36 @@
       </div>
     </div>
 
+    <div class="minimap-section">
+      <div class="section-title">Top View</div>
+      <div class="minimap-tile">
+        <canvas id="minimapCanvas" aria-label="2D Top-View Minimap"></canvas>
+        <div class="minimap-controls">
+          <button
+            id="btnMinimapZoomIn"
+            type="button"
+            class="minimap-btn"
+            aria-label="Zoom in minimap"
+            title="Zoom In"
+          >+</button>
+          <button
+            id="btnMinimapZoomOut"
+            type="button"
+            class="minimap-btn"
+            aria-label="Zoom out minimap"
+            title="Zoom Out"
+          >&minus;</button>
+          <button
+            id="btnMinimapOrient"
+            type="button"
+            class="minimap-btn minimap-btn-orient"
+            aria-label="Minimap orientation: North-Up (click to switch to Track-Up)"
+            title="Orientation: North-Up (Click for Track-Up)"
+          >N&uarr;</button>
+        </div>
+      </div>
+    </div>
+
     <div class="sim-only sidebar-bottom">
       <div class="section-title">Keyboard Controls</div>
       <div class="keys">
@@ -1246,6 +1338,17 @@
   const INST_W = 424;
   const INST_H = 142;
   const INST_SCALE = 0.9;
+
+  const minimapCanvas = document.getElementById("minimapCanvas");
+  const minimapCtx = minimapCanvas ? minimapCanvas.getContext("2d") : null;
+  const btnMinimapZoomIn = document.getElementById("btnMinimapZoomIn");
+  const btnMinimapZoomOut = document.getElementById("btnMinimapZoomOut");
+  const btnMinimapOrient = document.getElementById("btnMinimapOrient");
+
+  const MINIMAP_MIN_SPAN = 30;
+  const MINIMAP_MAX_SPAN = 5000;
+  const MINIMAP_DEFAULT_SPAN = 250;
+  const MINIMAP_ZOOM_STEP = 1.5;
 
   const statusBadge = document.getElementById("statusBadge");
   const coordBadge = document.getElementById("coordBadge");
@@ -1410,6 +1513,8 @@
     guidePoints: [],
     guideCurve: [],
     showGuidePath: true,
+    minimapSpan: MINIMAP_DEFAULT_SPAN,
+    minimapTrackUp: false,
     wingspan: 2.4,
     aircraftParams: {
       mass: 12.0,
@@ -4145,6 +4250,489 @@
     c.restore();
   }
 
+  function clampMinimapSpan(span) {
+    if (!Number.isFinite(span)) return MINIMAP_DEFAULT_SPAN;
+    return Math.max(MINIMAP_MIN_SPAN, Math.min(MINIMAP_MAX_SPAN, span));
+  }
+
+  function worldToMinimap(wx, wy, cx, cy, sizePx, spanMeters, mapRotRad = 0) {
+    const scale = sizePx / spanMeters;
+    const sx0 = (wx - cx) * scale;
+    const sy0 = -(wy - cy) * scale;
+    if (!mapRotRad) {
+      return [sizePx * 0.5 + sx0, sizePx * 0.5 + sy0];
+    }
+    const c = Math.cos(mapRotRad);
+    const s = Math.sin(mapRotRad);
+    return [sizePx * 0.5 + sx0 * c - sy0 * s, sizePx * 0.5 + sx0 * s + sy0 * c];
+  }
+
+  function chooseMinimapGridStep(spanMeters, sizePx) {
+    const steps = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
+    const pxPerM = sizePx / Math.max(1e-6, spanMeters);
+    for (const step of steps) {
+      if (step * pxPerM >= 32) return step;
+    }
+    return 2000;
+  }
+
+  function chooseMinimapScaleBar(spanMeters, sizePx) {
+    const steps = [5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+    const pxPerM = sizePx / Math.max(1e-6, spanMeters);
+    let bestInRange = null;
+    let bestAny = null;
+    for (const meters of steps) {
+      const px = meters * pxPerM;
+      const dist = Math.abs(px - 64);
+      if (!bestAny || dist < bestAny.dist) {
+        bestAny = { meters, px, dist };
+      }
+      if (px >= 36 && px <= 96 && (!bestInRange || dist < bestInRange.dist)) {
+        bestInRange = { meters, px, dist };
+      }
+    }
+    const chosen = bestInRange || bestAny;
+    const label = chosen.meters >= 1000
+      ? `${(chosen.meters / 1000).toFixed(chosen.meters % 1000 === 0 ? 0 : 1)} km`
+      : `${chosen.meters} m`;
+    return { meters: chosen.meters, px: chosen.px, label };
+  }
+
+  function horizontalCovEllipse2D(cov6, kSigma) {
+    const a = Math.max(1e-9, cov6[0]);
+    const b = Math.max(1e-9, cov6[1]);
+    const c = cov6[3];
+    const tr = a + b;
+    const diff = a - b;
+    const rad = Math.hypot(diff, 2 * c);
+    const l1 = Math.max(1e-9, 0.5 * (tr + rad));
+    const l2 = Math.max(1e-9, 0.5 * (tr - rad));
+    const angEnu = 0.5 * Math.atan2(2 * c, diff);
+    return {
+      rMajor: kSigma * Math.sqrt(l1),
+      rMinor: kSigma * Math.sqrt(l2),
+      canvasAngle: -angEnu,
+    };
+  }
+
+  function syncMinimapUI() {
+    if (btnMinimapZoomIn) {
+      btnMinimapZoomIn.disabled = state.minimapSpan <= MINIMAP_MIN_SPAN + 1e-6;
+    }
+    if (btnMinimapZoomOut) {
+      btnMinimapZoomOut.disabled = state.minimapSpan >= MINIMAP_MAX_SPAN - 1e-6;
+    }
+    if (btnMinimapOrient) {
+      btnMinimapOrient.classList.toggle("active", state.minimapTrackUp);
+      btnMinimapOrient.innerHTML = state.minimapTrackUp ? "T&uarr;" : "N&uarr;";
+      btnMinimapOrient.title = state.minimapTrackUp
+        ? "Orientation: Track-Up (Click for North-Up)"
+        : "Orientation: North-Up (Click for Track-Up)";
+      btnMinimapOrient.setAttribute(
+        "aria-label",
+        state.minimapTrackUp
+          ? "Minimap orientation: Track-Up (click to switch to North-Up)"
+          : "Minimap orientation: North-Up (click to switch to Track-Up)"
+      );
+    }
+  }
+
+  function setMinimapSpan(nextSpan) {
+    state.minimapSpan = clampMinimapSpan(nextSpan);
+    syncMinimapUI();
+  }
+
+  if (btnMinimapZoomIn) {
+    btnMinimapZoomIn.addEventListener("click", () => {
+      setMinimapSpan(state.minimapSpan / MINIMAP_ZOOM_STEP);
+    });
+  }
+  if (btnMinimapZoomOut) {
+    btnMinimapZoomOut.addEventListener("click", () => {
+      setMinimapSpan(state.minimapSpan * MINIMAP_ZOOM_STEP);
+    });
+  }
+  if (btnMinimapOrient) {
+    btnMinimapOrient.addEventListener("click", () => {
+      state.minimapTrackUp = !state.minimapTrackUp;
+      syncMinimapUI();
+    });
+  }
+  if (minimapCanvas) {
+    minimapCanvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMinimapSpan(state.minimapSpan * Math.exp(e.deltaY * 0.0015));
+    }, { passive: false });
+    minimapCanvas.addEventListener("dblclick", () => {
+      setMinimapSpan(MINIMAP_DEFAULT_SPAN);
+    });
+  }
+
+  function drawMinimap(tel) {
+    if (!minimapCanvas || !minimapCtx) return;
+    const rect = minimapCanvas.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) return;
+
+    const cw = Math.round(rect.width);
+    const ch = Math.round(rect.height);
+    const size = Math.min(rect.width, rect.height);
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(cw * dpr);
+    const targetH = Math.round(ch * dpr);
+    if (minimapCanvas.width !== targetW || minimapCanvas.height !== targetH) {
+      minimapCanvas.width = targetW;
+      minimapCanvas.height = targetH;
+    }
+
+    const c = minimapCtx;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = "#0f1520";
+    c.fillRect(0, 0, cw, ch);
+
+    const cx = tel ? tel.pos[0] : 0;
+    const cy = tel ? tel.pos[1] : 0;
+    const enuYaw = getPlaneHeadingYaw();
+    const headingRad = Math.PI * 0.5 - enuYaw;
+    const mapRot = state.minimapTrackUp ? -headingRad : 0;
+    const pxPerM = size / state.minimapSpan;
+    const lx = (wx) => (wx - cx) * pxPerM;
+    const ly = (wy) => -(wy - cy) * pxPerM;
+
+    c.save();
+    c.translate(cw * 0.5, ch * 0.5);
+    c.rotate(mapRot);
+
+    // Adaptive world grid
+    const step = chooseMinimapGridStep(state.minimapSpan, size);
+    const halfExtent = state.minimapSpan * 0.75;
+    const gxStart = Math.floor((cx - halfExtent) / step) * step;
+    const gxEnd = cx + halfExtent;
+    const gyStart = Math.floor((cy - halfExtent) / step) * step;
+    const gyEnd = cy + halfExtent;
+
+    c.strokeStyle = "rgba(140, 165, 200, 0.14)";
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let gx = gxStart; gx <= gxEnd; gx += step) {
+      if (Math.abs(gx) < 1e-6) continue;
+      const sx = lx(gx);
+      c.moveTo(sx, -halfExtent * pxPerM);
+      c.lineTo(sx, halfExtent * pxPerM);
+    }
+    for (let gy = gyStart; gy <= gyEnd; gy += step) {
+      if (Math.abs(gy) < 1e-6) continue;
+      const sy = ly(gy);
+      c.moveTo(-halfExtent * pxPerM, sy);
+      c.lineTo(halfExtent * pxPerM, sy);
+    }
+    c.stroke();
+
+    // Slightly brighter X=0 and Y=0 axes
+    c.strokeStyle = "rgba(140, 165, 200, 0.28)";
+    c.lineWidth = 1;
+    c.beginPath();
+    if (0 >= cx - halfExtent && 0 <= cx + halfExtent) {
+      const sx0 = lx(0);
+      c.moveTo(sx0, -halfExtent * pxPerM);
+      c.lineTo(sx0, halfExtent * pxPerM);
+    }
+    if (0 >= cy - halfExtent && 0 <= cy + halfExtent) {
+      const sy0 = ly(0);
+      c.moveTo(-halfExtent * pxPerM, sy0);
+      c.lineTo(halfExtent * pxPerM, sy0);
+    }
+    c.stroke();
+
+    // 110m x 12m runway along X from -55 to 55
+    const rwW = 110 * pxPerM;
+    const rwH = Math.max(2, 12 * pxPerM);
+    const rwX = lx(-55);
+    const rwY = ly(0) - rwH * 0.5;
+    c.fillStyle = "rgba(150, 170, 195, 0.38)";
+    c.strokeStyle = "rgba(200, 215, 235, 0.45)";
+    c.lineWidth = 1;
+    c.fillRect(rwX, rwY, rwW, rwH);
+    c.strokeRect(rwX, rwY, rwW, rwH);
+
+    if (12 * pxPerM >= 6) {
+      c.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      c.lineWidth = 1.2;
+      c.beginPath();
+      for (const rx of [-50, -45, 0, 45, 50]) {
+        const sx = lx(rx);
+        c.moveTo(sx, ly(6));
+        c.lineTo(sx, ly(-6));
+      }
+      c.stroke();
+    }
+
+    // Origin marker ticks (red +X East, green +Y North)
+    const ox = lx(0);
+    const oy = ly(0);
+    if (Math.hypot(ox, oy) <= halfExtent * pxPerM + 10) {
+      c.lineWidth = 1.6;
+      c.strokeStyle = "#f25f5c";
+      c.beginPath();
+      c.moveTo(ox, oy);
+      c.lineTo(ox + 7, oy);
+      c.stroke();
+      c.strokeStyle = "#3ddc97";
+      c.beginPath();
+      c.moveTo(ox, oy);
+      c.lineTo(ox, oy - 7);
+      c.stroke();
+    }
+
+    // Guide path
+    if (state.showGuidePath && state.guideCurve.length > 1) {
+      c.strokeStyle = "#3ddc97";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      for (let i = 0; i < state.guideCurve.length; i++) {
+        const gp = state.guideCurve[i];
+        const sx = lx(gp[0]);
+        const sy = ly(gp[1]);
+        if (i === 0) c.moveTo(sx, sy);
+        else c.lineTo(sx, sy);
+      }
+      c.stroke();
+      c.fillStyle = "#3ddc97";
+      for (let i = 0; i < state.guidePoints.length; i++) {
+        const wp = state.guidePoints[i];
+        c.beginPath();
+        c.arc(lx(wp[0]), ly(wp[1]), 2.5, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // Flight trail
+    const trail = state.trail;
+    if (trail.length > 1) {
+      c.strokeStyle = "#67a6f0";
+      c.lineWidth = 1.8;
+      c.beginPath();
+      for (let i = 0; i < trail.length; i++) {
+        const tp = trail[i].pos;
+        const sx = lx(tp[0]);
+        const sy = ly(tp[1]);
+        if (i === 0) c.moveTo(sx, sy);
+        else c.lineTo(sx, sy);
+      }
+      c.stroke();
+    }
+
+    // Prediction overlays
+    if (state.prediction) {
+      const kSig = state.predSigma;
+      if (state.predShowGhostFull && state.prediction.pos.length > 1) {
+        const allP = state.prediction.pos;
+        const pStep = Math.max(1, Math.floor(allP.length / 400));
+        c.strokeStyle = "rgba(232, 121, 249, 0.28)";
+        c.lineWidth = 1.2;
+        c.setLineDash([4, 4]);
+        c.beginPath();
+        for (let i = 0; i < allP.length; i += pStep) {
+          const sx = lx(allP[i][0]);
+          const sy = ly(allP[i][1]);
+          if (i === 0) c.moveTo(sx, sy);
+          else c.lineTo(sx, sy);
+        }
+        c.stroke();
+        c.setLineDash([]);
+      }
+
+      const pTrail = state.predTrail;
+      if (pTrail.length > 1) {
+        if (state.predShowTube) {
+          c.fillStyle = "rgba(232, 121, 249, 0.08)";
+          c.strokeStyle = "rgba(232, 121, 249, 0.35)";
+          c.lineWidth = 0.9;
+          for (let i = 0; i < pTrail.length; i++) {
+            if (!pTrail[i].ring) continue;
+            const ell = horizontalCovEllipse2D(pTrail[i].cov, kSig);
+            c.beginPath();
+            c.ellipse(
+              lx(pTrail[i].pos[0]),
+              ly(pTrail[i].pos[1]),
+              Math.max(1, ell.rMajor * pxPerM),
+              Math.max(1, ell.rMinor * pxPerM),
+              ell.canvasAngle,
+              0,
+              Math.PI * 2
+            );
+            c.fill();
+            c.stroke();
+          }
+        }
+        c.strokeStyle = "#e879f9";
+        c.lineWidth = 1.8;
+        c.beginPath();
+        for (let i = 0; i < pTrail.length; i++) {
+          const sx = lx(pTrail[i].pos[0]);
+          const sy = ly(pTrail[i].pos[1]);
+          if (i === 0) c.moveTo(sx, sy);
+          else c.lineTo(sx, sy);
+        }
+        c.stroke();
+      }
+
+      if (state.predCurrent) {
+        const pc = state.predCurrent;
+        const px = lx(pc.pos[0]);
+        const py = ly(pc.pos[1]);
+        if (state.predShowEllipsoid) {
+          const ell = horizontalCovEllipse2D(pc.cov, kSig);
+          c.fillStyle = "rgba(232, 121, 249, 0.16)";
+          c.strokeStyle = "rgba(240, 171, 252, 0.9)";
+          c.lineWidth = 1.3;
+          c.beginPath();
+          c.ellipse(
+            px,
+            py,
+            Math.max(1.5, ell.rMajor * pxPerM),
+            Math.max(1.5, ell.rMinor * pxPerM),
+            ell.canvasAngle,
+            0,
+            Math.PI * 2
+          );
+          c.fill();
+          c.stroke();
+        }
+        if (state.predShowConnector && tel) {
+          const err = [pc.pos[0] - tel.pos[0], pc.pos[1] - tel.pos[1], pc.pos[2] - tel.pos[2]];
+          const col = consistencyColor(mahalanobis3(err, pc.cov));
+          c.strokeStyle = col;
+          c.lineWidth = 1.6;
+          c.setLineDash([4, 3]);
+          c.beginPath();
+          c.moveTo(0, 0);
+          c.lineTo(px, py);
+          c.stroke();
+          c.setLineDash([]);
+        }
+        c.fillStyle = "#e879f9";
+        c.strokeStyle = "#ffffff";
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.moveTo(px, py - 4);
+        c.lineTo(px + 4, py);
+        c.lineTo(px, py + 4);
+        c.lineTo(px - 4, py);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      }
+    }
+
+    // Ground-track velocity cue
+    if (tel && tel.vel) {
+      const vHoriz = Math.hypot(tel.vel[0], tel.vel[1]);
+      if (vHoriz > 1.0) {
+        const vecLen = Math.min(34, Math.max(12, vHoriz * 1.0));
+        const vx = (tel.vel[0] / vHoriz) * vecLen;
+        const vy = -(tel.vel[1] / vHoriz) * vecLen;
+        c.strokeStyle = "rgba(255, 183, 3, 0.55)";
+        c.lineWidth = 1.5;
+        c.setLineDash([3, 3]);
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(vx, vy);
+        c.stroke();
+        c.setLineDash([]);
+      }
+    }
+
+    c.restore();
+
+    // Aircraft icon centered in screen space
+    c.save();
+    c.translate(cw * 0.5, ch * 0.5);
+    c.rotate(state.minimapTrackUp ? 0 : headingRad);
+    c.fillStyle = "#ff6b35";
+    c.strokeStyle = "#0b1017";
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(0, -8.5);
+    c.lineTo(1.8, -2.5);
+    c.lineTo(8, 1.5);
+    c.lineTo(8, 3.5);
+    c.lineTo(1.6, 1.8);
+    c.lineTo(1.2, 6);
+    c.lineTo(3.8, 8);
+    c.lineTo(3.8, 9.2);
+    c.lineTo(0, 8);
+    c.lineTo(-3.8, 9.2);
+    c.lineTo(-3.8, 8);
+    c.lineTo(-1.2, 6);
+    c.lineTo(-1.6, 1.8);
+    c.lineTo(-8, 3.5);
+    c.lineTo(-8, 1.5);
+    c.lineTo(-1.8, -2.5);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.restore();
+
+    // Compass North indicator (top-left)
+    const compX = 22;
+    const compY = 22;
+    const compR = 13;
+    c.save();
+    c.fillStyle = "rgba(22, 29, 41, 0.85)";
+    c.strokeStyle = "#283447";
+    c.lineWidth = 1;
+    c.beginPath();
+    c.arc(compX, compY, compR, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+
+    c.translate(compX, compY);
+    c.rotate(mapRot);
+    c.fillStyle = "#f25f5c";
+    c.beginPath();
+    c.moveTo(0, -compR + 1);
+    c.lineTo(-3, -compR + 6);
+    c.lineTo(3, -compR + 6);
+    c.closePath();
+    c.fill();
+    c.restore();
+
+    c.save();
+    c.translate(compX + Math.sin(mapRot) * 1.5, compY - Math.cos(mapRot) * 1.5);
+    c.font = "700 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "#f25f5c";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("N", 0, 2.5);
+    c.restore();
+
+    // Dynamic metric scale bar (bottom-left)
+    const sb = chooseMinimapScaleBar(state.minimapSpan, size);
+    const barX = 10;
+    const barY = ch - 11;
+    const pillW = Math.max(sb.px + 12, 42);
+    c.save();
+    c.fillStyle = "rgba(14, 19, 27, 0.78)";
+    c.beginPath();
+    c.roundRect(barX - 5, barY - 17, pillW, 22, 4);
+    c.fill();
+    c.strokeStyle = "#e6edf7";
+    c.lineWidth = 1.4;
+    c.beginPath();
+    c.moveTo(barX, barY - 4);
+    c.lineTo(barX, barY);
+    c.lineTo(barX + sb.px, barY);
+    c.lineTo(barX + sb.px, barY - 4);
+    c.stroke();
+    c.font = "600 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    c.fillStyle = "#e6edf7";
+    c.textAlign = "center";
+    c.textBaseline = "bottom";
+    c.fillText(sb.label, barX + sb.px * 0.5, barY - 4);
+    c.restore();
+  }
+
   function drawInstruments(tel) {
     instCtx.clearRect(0, 0, INST_W, INST_H);
     const roll = tel ? tel.roll_deg : 0;
@@ -4727,6 +5315,7 @@
     }
 
     drawInstruments(state.latest);
+    drawMinimap(state.latest);
     requestAnimationFrame(render);
   }
 
@@ -4735,6 +5324,7 @@
   loadParamsIntoForm();
   syncSliderUI();
   syncTimeScaleUI();
+  syncMinimapUI();
   (async () => {
     await initBootstrap();
     syncTimeScaleUI();
