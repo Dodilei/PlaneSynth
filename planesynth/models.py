@@ -105,11 +105,15 @@ class ControlCommand:
 
     def clamped(self) -> ControlCommand:
         """Return a copy clamped to valid percentage ranges."""
+        def _clamp(val: float, lo: float, hi: float) -> float:
+            clean = np.nan_to_num(float(val), nan=0.0, posinf=hi, neginf=lo)
+            return float(np.clip(clean, lo, hi))
+
         return ControlCommand(
-            thrust_pct=float(np.clip(self.thrust_pct, 0.0, 100.0)),
-            elevator_pct=float(np.clip(self.elevator_pct, -100.0, 100.0)),
-            rudder_pct=float(np.clip(self.rudder_pct, -100.0, 100.0)),
-            aileron_pct=float(np.clip(self.aileron_pct, -100.0, 100.0)),
+            thrust_pct=_clamp(self.thrust_pct, 0.0, 100.0),
+            elevator_pct=_clamp(self.elevator_pct, -100.0, 100.0),
+            rudder_pct=_clamp(self.rudder_pct, -100.0, 100.0),
+            aileron_pct=_clamp(self.aileron_pct, -100.0, 100.0),
         )
 
 

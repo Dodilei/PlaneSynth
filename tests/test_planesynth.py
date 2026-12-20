@@ -1675,3 +1675,58 @@ console.log("OK");
     assert "OK" in proc.stdout
 
 
+def test_high_thrust_adaptive_substepping_no_overflow() -> None:
+    import warnings
+
+    for thrust in (2000.0, 10000.0, 50000.0):
+        sim = FlightSimulator(AircraftParams(max_thrust=thrust), AircraftState.parked_on_ground())
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            for _ in range(400):
+                sim.step(ControlCommand(thrust_pct=100.0), dt=0.01667)
+            tel = sim.telemetry()
+        assert all(np.isfinite(tel[k]) for k in ("airspeed", "altitude", "roll_deg", "pitch_deg", "yaw_deg"))
+        assert all(np.all(np.isfinite(tel[k])) for k in ("pos", "vel", "forward", "right", "up"))
+        assert tel["airspeed"] > 200.0
+        assert tel["airspeed"] <= sim.max_speed + 1e-6
+        assert tel["altitude"] >= 0.0
+        assert sim.last_substeps > 1
+
+
+def test_extreme_thrust_and_invalid_inputs_guardrail() -> None:
+    import warnings
+    from planesynth.physics import compute_thrust
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        for thrust in (1e9, 1e300):
+            sim = FlightSimulator(AircraftParams(max_thrust=thrust), AircraftState.parked_on_ground())
+            for _ in range(50):
+                sim.step(ControlCommand(thrust_pct=100.0), dt=0.02)
+            assert np.all(np.isfinite(sim.state.pos_ned))
+            assert np.all(np.isfinite(sim.state.vel_body))
+            assert np.all(np.isfinite(sim.state.quat))
+            assert np.all(np.isfinite(sim.state.omega))
+            assert sim.guardrail_active is True
+            assert np.linalg.norm(sim.state.vel_body) <= sim.max_speed + 1e-6
+            assert np.linalg.norm(sim.state.omega) <= sim.max_omega + 1e-6
+
+        p_pos = AircraftParams(max_thrust=100.0, thrust_poly_deg=5.0, thrust_vel_coef=1.0)
+        p_neg = AircraftParams(max_thrust=100.0, thrust_poly_deg=5.0, thrust_vel_coef=-1.0)
+        t_pos = compute_thrust(1.0, 1e100, p_pos)
+        t_neg = compute_thrust(1.0, 1e100, p_neg)
+        assert np.isfinite(t_pos) and t_pos == 0.0
+        assert np.isfinite(t_neg) and t_neg > 0.0
+
+    clamped = ControlCommand(thrust_pct=float("nan"), elevator_pct=float("inf")).clamped()
+    assert clamped.thrust_pct == 0.0
+    assert clamped.elevator_pct == 100.0
+
+
+def test_normal_flight_uses_single_substep() -> None:
+    sim = FlightSimulator(AircraftParams(), AircraftState.from_cruise())
+    sim.step(ControlCommand(thrust_pct=48.0), dt=0.02)
+    assert sim.last_substeps == 1
+    assert sim.guardrail_active is False
+
+
