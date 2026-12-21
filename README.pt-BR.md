@@ -28,7 +28,7 @@ Este repositório reúne um simulador físico de voo com 6 graus de liberdade (6
   <p style="margin: 0 0 5px 0; line-height: 1.2;">
     Figura 1: Interface em tempo real do simulador de voo 6-DOF com controles, instrumentos e telemetria ao vivo.<br>
   </p>
-  <img src=".docs/planesynth_ssht.png" alt="Interface do Simulador de Voo 6-DOF PlaneSynth" width="85%" style="margin-top: 5px;">
+  <img src=".docs/planesynth_scrsht.png" alt="Interface do Simulador de Voo 6-DOF PlaneSynth" width="85%" style="margin-top: 5px;">
 </div>
 
 <!-- FIGURE 2 BLOCK -->
@@ -37,7 +37,7 @@ Este repositório reúne um simulador físico de voo com 6 graus de liberdade (6
   <p style="margin: 0 0 5px 0; line-height: 1.2;">
     Figura 2: Modo de visualização de predição com tubo de covariância 3D, vetor de erro e métricas de consistência em tempo real.<br>
   </p>
-  <img src=".docs/predictionview_ssht.png" alt="Visualizador de Predição de Trajetória PlaneSynth" width="85%" style="margin-top: 5px;">
+  <img src=".docs/planesynth_scrsht_val.png" alt="Visualizador de Predição de Trajetória PlaneSynth" width="85%" style="margin-top: 5px;">
 </div>
 
 </div>

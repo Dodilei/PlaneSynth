@@ -28,7 +28,7 @@ This repository provides a 6-DOF fixed-wing flight simulator, a synthetic IMU/GP
   <p style="margin: 0 0 5px 0; line-height: 1.2;">
     Figure 1: Real-time 6-DOF flight simulator UI with live controls, flight instruments, and telemetry.<br>
   </p>
-  <img src=".docs/planesynth_ssht.png" alt="PlaneSynth 6-DOF Flight Simulator UI" width="85%" style="margin-top: 5px;">
+  <img src=".docs/planesynth_scrsht.png" alt="PlaneSynth 6-DOF Flight Simulator UI" width="85%" style="margin-top: 5px;">
 </div>
 
 <!-- FIGURE 2 BLOCK -->
@@ -37,7 +37,7 @@ This repository provides a 6-DOF fixed-wing flight simulator, a synthetic IMU/GP
   <p style="margin: 0 0 5px 0; line-height: 1.2;">
     Figure 2: Trajectory prediction mode showing the 3D covariance tube, error vector, and live consistency metrics.<br>
   </p>
-  <img src=".docs/predictionview_ssht.png" alt="PlaneSynth Trajectory Prediction Viewer" width="85%" style="margin-top: 5px;">
+  <img src=".docs/planesynth_scrsht_val.png" alt="PlaneSynth Trajectory Prediction Viewer" width="85%" style="margin-top: 5px;">
 </div>
 
 </div>

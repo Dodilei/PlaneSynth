@@ -30,7 +30,7 @@
 
 ## Workspace Layout
 - `.data/` (untracked): `sim_state.json`, `sensor_data.csv`, `.data/sessions/<name>/`.
-- `.docs/`: screenshots (`planesynth_ssht.png`, `predictionview_ssht.png`), `prediction_format.md`.
+- `.docs/`: screenshots (`planesynth_scrsht.png`, `planesynth_scrsht_val.png`), `prediction_format.md`.
 - `.output/`, `.standalone/` (untracked): generated outputs and standalone exploratory scripts/notebooks.
 
 ## Testing & Invariants
